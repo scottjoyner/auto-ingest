@@ -1,6 +1,29 @@
 # Auto-Ingest System
 
+<!-- repo-entrypoint-guide:start -->
+## Repository guide
+
+**Entrypoint:** Use [Documentation](#documentation) for the system design/runbooks and [Quick Start](#quick-start) for local setup. Start with inventory/read-only checks, then validate job ownership and storage capacity before enabling NAS-to-graph ingestion.
+
+**Operational boundary:** API reachability or a queued job does not mean media was ingested successfully. Keep content custody, timestamps, retention, and per-item completion evidence separate from scheduler health.
+
+### Find your way
+
+- [Documentation](#documentation)
+- [Quick Start](#quick-start)
+- [Trigger Jobs](#trigger-jobs)
+- [Architecture](#architecture)
+- [Troubleshooting](#troubleshooting)
+<!-- repo-entrypoint-guide:end -->
+
+
 Containerized pipeline that ingests dashcam, audio, and bodycam recordings into a Neo4j knowledge graph. Features distributed workers, a NAS-drop job queue, REST API for triggering jobs, and scheduled cron workers.
+
+> **Branch lineage (2026-11-26):** the October `feat/pipeline-staging` work was
+> squash-merged into `main` via PR #20 (`0d7f21d9`). The three NAS
+> external-inventory/custody commits that were not part of that PR are being
+> brought forward on `agent/custody-external-inventory-forward-20261126`.
+> `feat/pipeline-staging` is superseded and must not be used as a base.
 
 ## Documentation
 
@@ -13,10 +36,22 @@ Containerized pipeline that ingests dashcam, audio, and bodycam recordings into 
 | [Job Management Skill](deploy/skills/auto-ingest-job-management/SKILL.md) | Enqueue jobs, manage queue, API endpoints |
 | [Troubleshooting Skill](deploy/skills/auto-ingest-troubleshooting/SKILL.md) | Known issues, diagnostics, fixes |
 
+## Read-only preflight
+
+From the repository root, review the configured paths, available capacity, and environment variables before starting any containers or transfer jobs. The checks below do not enqueue media work:
+
+```bash
+docker compose config --quiet
+bin/auto-ingest caps
+bin/auto-ingest status
+```
+
+Only proceed to the service startup and job examples after verifying the intended host, Neo4j credentials, and media custody/storage plan.
+
 ## Quick Start
 
 ```bash
-cd /home/scott/git/auto-ingest
+cd auto-ingest
 
 # Configure environment
 cp deploy/path_profiles.env.example .env
@@ -144,7 +179,7 @@ Core Neo4j node types:
 ## Management
 
 ```bash
-cd /home/scott/git/auto-ingest
+cd auto-ingest
 
 # Start/stop
 docker compose up -d          # start all

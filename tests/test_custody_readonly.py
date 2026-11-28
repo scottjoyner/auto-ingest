@@ -177,5 +177,11 @@ def test_resolving_a_destination_never_creates_the_path(tmp_path):
     ref = resolve_destination({}, env={"CUSTODY_DESTINATION_ROOT": str(target)},
                              check_mount=True)
     assert ref.host_path == str(target)
-    assert ref.mounted is False
     assert not target.exists()
+
+    # A destination path that does not exist must not be reported as mounted,
+    # even when it lives under an existing mount. The mount and the path are
+    # different facts; reporting "mounted" for a missing subdirectory hides the
+    # real problem from the caller.
+    assert ref.mounted is False
+    assert ref.path_exists is False

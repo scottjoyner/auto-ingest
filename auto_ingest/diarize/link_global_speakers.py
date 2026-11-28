@@ -43,8 +43,10 @@ import subprocess
 
 import numpy as np
 import torch
-import torchaudio
-import soundfile as sf
+try:
+    import torchaudio
+except Exception:  # optional ML dep; module should still be importable
+    torchaudio = None
 from neo4j import GraphDatabase
 from neo4j.exceptions import Neo4jError
 
@@ -1202,6 +1204,10 @@ def _embed_one_speaker(sid: str, meta: Dict[str, Any], args, audio_cache,
         rms_for_idx[idx] = rms
 
         if out_dir:
+            # Audio writers are optional: the pure DB/evidence helpers in this
+            # module must stay importable without the audio extra installed.
+            import soundfile as sf
+
             safe_key = re.sub(r"[^A-Za-z0-9_-]", "", key)
             name = f"{sid}_{safe_key}_{s:.2f}-{e:.2f}_p{prop:.2f}_r{rms:.3f}_snr{snr_db:.1f}{'_hold' if hold_idx==idx else ''}"
             sf.write(str(out_dir / f"{name}.wav"), snip.cpu().numpy(), sr, subtype="PCM_16")
