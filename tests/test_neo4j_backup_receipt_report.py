@@ -181,5 +181,128 @@ class ReportCliTests(unittest.TestCase):
         self.assertFalse(verdict["restoreVerified"])
 
 
+class PairedContainerHermeticTests(unittest.TestCase):
+    """Paired primary/mirror claims arrive in one JSON container.
+
+    Both accepted shapes (object with primary/mirror keys and two-element
+    array) are exercised, and every malformed container must fail closed
+    without reading either archive or writing to the temp directory.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.primary = self.dir / "primary.backup"
+        self.mirror = self.dir / "mirror.backup"
+        self.primary.write_bytes(DATA)
+        self.mirror.write_bytes(DATA)
+
+    def _write_receipt(self, obj=None, raw=None):
+        receipt = self.dir / "pair.json"
+        if raw is not None:
+            receipt.write_bytes(raw)
+        else:
+            write_json(receipt, obj)
+        return receipt
+
+    def _run_pair(self, receipt):
+        return run_cli("--receipt", str(receipt),
+                       "--primary", str(self.primary), "--mirror", str(self.mirror))
+
+    def assert_fail_closed(self, verdict):
+        self.assertEqual(set(verdict), set(verifier.report()))
+        self.assertEqual(verdict["state"], "unverified")
+        self.assertEqual(verdict["reason"], "paired-receipt-unavailable-or-invalid")
+        self.assertEqual(verdict["archiveReads"], 0)
+        self.assertEqual(verdict["remoteWrites"], 0)
+        self.assertEqual(verdict["nasWrites"], 0)
+        self.assertEqual(verdict["modelRequestsSent"], 0)
+        self.assertFalse(verdict["claimedExitZero"])
+        for flag in FLAGS:
+            self.assertFalse(verdict[flag], flag)
+
+    def test_both_container_shapes_match_and_keep_not_certified_flags(self):
+        containers = ({"primary": claim(), "mirror": claim("mirror")},
+                      [claim(), claim("mirror")])
+        for container in containers:
+            with self.subTest(shape=type(container).__name__):
+                receipt = self._write_receipt(obj=container)
+                before = set(os.listdir(self.dir))
+                code, verdict = self._run_pair(receipt)
+                self.assertEqual(code, 0)
+                self.assertEqual(set(verdict), set(verifier.report()))
+                self.assertEqual(
+                    verdict["state"],
+                    "readback-byte-identical-writer-and-restore-unverified")
+                self.assertTrue(verdict["contentDigestIndependentlyVerified"])
+                self.assertTrue(verdict["primarySourceBytesIndependentlyVerified"])
+                self.assertTrue(verdict["mirrorSourceByteIdentityVerified"])
+                self.assertEqual(verdict["archiveReads"], 2 * len(DATA))
+                for flag in ("writerSignatureVerified", "databaseConsistencyVerified",
+                             "restoreVerified", "deleteAuthorized",
+                             "backupChangeAuthorized"):
+                    self.assertFalse(verdict[flag], flag)
+                self.assertEqual(set(os.listdir(self.dir)), before)
+
+    def test_malformed_containers_fail_closed_without_reading_archives(self):
+        primary, mirror = claim(), claim("mirror")
+        cases = {
+            "empty-array": [],
+            "one-element-array": [primary],
+            "three-element-array": [primary, mirror, primary],
+            "object-missing-mirror": {"primary": primary},
+            "object-missing-primary": {"mirror": mirror},
+            "object-non-dict-primary": {"primary": "not-a-claim", "mirror": mirror},
+            "object-non-dict-mirror": {"primary": primary, "mirror": 42},
+            "single-claim-as-container": primary,
+            "top-level-string": "not-a-container",
+            "top-level-number": 7,
+            "top-level-null": None,
+        }
+        for name, obj in cases.items():
+            with self.subTest(case=name):
+                receipt = self._write_receipt(obj=obj)
+                before = set(os.listdir(self.dir))
+                code, verdict = self._run_pair(receipt)
+                self.assertEqual(code, 1)
+                self.assert_fail_closed(verdict)
+                self.assertEqual(set(os.listdir(self.dir)), before)
+
+    def test_duplicate_keys_and_bad_encoding_fail_closed(self):
+        primary = json.dumps(claim())
+        mirror = json.dumps(claim("mirror"))
+        cases = {
+            "duplicate-primary-key": (
+                '{"primary":' + primary + ',"primary":' + primary
+                + ',"mirror":' + mirror + '}').encode("utf-8"),
+            "duplicate-mirror-key": (
+                '{"primary":' + primary + ',"mirror":' + mirror
+                + ',"mirror":' + mirror + '}').encode("utf-8"),
+            "truncated-json": b'{"primary": {"role":',
+            "not-json": b"this is not json",
+            "invalid-utf8": b"\xff\xfe\x00",
+        }
+        for name, raw in cases.items():
+            with self.subTest(case=name):
+                receipt = self._write_receipt(raw=raw)
+                before = set(os.listdir(self.dir))
+                code, verdict = self._run_pair(receipt)
+                self.assertEqual(code, 1)
+                self.assert_fail_closed(verdict)
+                self.assertEqual(set(os.listdir(self.dir)), before)
+
+    def test_symlinked_pair_container_fails_closed(self):
+        target = self.dir / "real-pair.json"
+        write_json(target, {"primary": claim(), "mirror": claim("mirror")})
+        link = self.dir / "pair.json"
+        link.symlink_to(target)
+        before = set(os.listdir(self.dir))
+        code, verdict = self._run_pair(link)
+        self.assertEqual(code, 1)
+        self.assert_fail_closed(verdict)
+        self.assertEqual(set(os.listdir(self.dir)), before)
+
+
 if __name__ == "__main__":
     unittest.main()
