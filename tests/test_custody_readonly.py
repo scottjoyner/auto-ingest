@@ -172,7 +172,6 @@ def test_ledger_reading_is_read_only_and_does_not_create_ledgers(tmp_path):
 
 def test_resolving_a_destination_never_creates_the_path(tmp_path):
     from auto_ingest.custody.destination import resolve_destination
-    from auto_ingest.custody.mounts import observe_mount
 
     target = tmp_path / "not-created"
     ref = resolve_destination({}, env={"CUSTODY_DESTINATION_ROOT": str(target)},

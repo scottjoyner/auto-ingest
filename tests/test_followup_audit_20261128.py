@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
 import sqlite3
 import subprocess
 import sys
@@ -11,7 +10,6 @@ import threading
 from pathlib import Path
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # ingest_supervisor.py
@@ -167,7 +165,6 @@ def test_ingest_write_legacy_double_underscore_decode(tmp_path):
 
 def test_resolve_destination_distinguishes_mounted_and_path_exists(tmp_path):
     from auto_ingest.custody.destination import resolve_destination
-    from auto_ingest.custody.mounts import observe_mount
 
     target = tmp_path / "missing-subdir"
     ref = resolve_destination({}, env={"CUSTODY_DESTINATION_ROOT": str(target)}, check_mount=True)
