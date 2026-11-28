@@ -56,6 +56,18 @@ def _insecure_opt_in() -> bool:
     return _truthy_env("JOB_TRIGGER_API_ALLOW_INSECURE")
 
 
+def _insecure_mode_warning() -> str:
+    return (
+        "WARNING: JOB_TRIGGER_API_ALLOW_INSECURE=1 is set; the job trigger API is "
+        "running WITHOUT authentication. This is unsafe on any non-loopback or shared "
+        "network. Remediation: unset JOB_TRIGGER_API_ALLOW_INSECURE and set "
+        "JOB_TRIGGER_API_TOKEN to a strong secret; expose the API only behind TLS "
+        "termination and an authenticated reverse proxy; restrict network exposure to "
+        "trusted hosts; and configure JOB_TRIGGER_ALLOWED_ROOTS to the minimum required "
+        "scan roots."
+    )
+
+
 def _auth_mode_ok() -> bool:
     return bool(_api_token()) or _insecure_opt_in()
 
@@ -306,6 +318,8 @@ def main():
             "Refusing to start job trigger API without auth. Set JOB_TRIGGER_API_TOKEN "
             "or explicitly opt in with JOB_TRIGGER_API_ALLOW_INSECURE=1."
         )
+    if _insecure_opt_in():
+        print(_insecure_mode_warning(), file=sys.stderr)
     server = http.server.HTTPServer((host, port), JobTriggerHandler)
     print(f"Job Trigger API listening on {host}:{port}")
     print(f"Drop root: {DROP_ROOT}")

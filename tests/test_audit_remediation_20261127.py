@@ -282,3 +282,33 @@ def test_job_trigger_auth_required(monkeypatch, job_trigger_api):
     responses.clear()
     assert handler._require_auth() is True
     assert responses == []
+
+
+def test_job_trigger_insecure_mode_emits_warning(monkeypatch, capsys, job_trigger_api):
+    api = job_trigger_api
+    monkeypatch.delenv("JOB_TRIGGER_API_TOKEN", raising=False)
+    monkeypatch.setenv("JOB_TRIGGER_API_ALLOW_INSECURE", "1")
+
+    warning = api._insecure_mode_warning()
+    assert "JOB_TRIGGER_API_ALLOW_INSECURE=1" in warning
+    assert "WITHOUT authentication" in warning
+    assert "JOB_TRIGGER_API_TOKEN" in warning
+    assert "TLS termination" in warning
+    assert "JOB_TRIGGER_ALLOWED_ROOTS" in warning
+
+    class DummyServer:
+        def __init__(self, addr, handler):
+            self.addr = addr
+            self.handler = handler
+
+        def serve_forever(self):
+            raise KeyboardInterrupt()
+
+    monkeypatch.setattr(api.http.server, "HTTPServer", DummyServer)
+
+    with pytest.raises(KeyboardInterrupt):
+        api.main()
+
+    captured = capsys.readouterr()
+    assert "WARNING: JOB_TRIGGER_API_ALLOW_INSECURE=1 is set" in captured.err
+    assert "Remediation:" in captured.err
