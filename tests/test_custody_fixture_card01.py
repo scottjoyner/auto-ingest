@@ -132,7 +132,12 @@ def test_card_01_reconcile_is_honest_about_why_it_has_no_answer(capsys):
     main(["reconcile", "--bundle", str(CARD_01_BUNDLE), "--json"])
     payload = json.loads(capsys.readouterr().out)
     assert payload["usable"] is False
-    assert payload["reconciliation"]["incoherent"] == ["hash_ledger_absent"]
+    # An absent hash ledger also reports the inventory coverage shortfall: zero
+    # proving rows against 67,644 inventoried objects is not a clean 0-file diff.
+    assert payload["reconciliation"]["incoherent"] == [
+        "hash_ledger_absent",
+        "hash_ledger_covers_0_of_67644_inventoried_objects",
+    ]
     # The sample ledger has 3 rows, all `pending`, so it proves 0 verified objects.
     assert payload["reconciliation"]["destination_objects"] == 0
     assert payload["reconciliation"]["verified"] == 0
