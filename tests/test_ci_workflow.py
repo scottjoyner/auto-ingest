@@ -154,6 +154,18 @@ def test_ci_installs_pillow():
         assert "Pillow" in block, "a CI environment running pytest lacks Pillow"
 
 
+def test_ci_installs_requests():
+    """summarize_from_segments imports requests at module scope, unguarded by
+    the executor READY-batch test that imports it. Without requests, collection
+    dies with exit 2 before a single test runs (same shape as the Pillow bug
+    above) even though pyproject.toml declares it as a core dependency.
+    """
+    blocks = [b for _, b in run_blocks() if "pip install" in b]
+    assert len(blocks) >= 2, "expected both the system and moviepy-venv installs"
+    for block in blocks:
+        assert "requests" in block, "a CI environment running pytest lacks requests"
+
+
 def test_ci_runs_the_auto_ingest_unit_suite():
     """`auto_ingest/tests/` must stay in CI.
 
