@@ -4,11 +4,11 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 _TOOLS = str(Path(__file__).resolve().parents[1] / "tools")
 if _TOOLS not in sys.path:
