@@ -41,8 +41,27 @@ dashcam = [
     "ultralytics>=8.3",
     "opencv-python>=4.10",
     "pandas>=2.2",
-    "moviepy>=1.0",
+    "moviepy==1.0.3",
 ]
+# Narrow extras for hosts that only need one optional test surface. The full
+# pipeline stacks above (ingest/dashcam) remain available; these give a clear
+# install target for the corresponding optional skips:
+#   pip install -e ".[vision,audio,mcp]"
+# Packages that overlap requirements.txt are pinned exactly so the two
+# manifests cannot drift (scripts/check_dependency_pins.py on integration).
+vision = [
+    "opencv-python==4.10.0.84",
+    "moviepy==1.0.3",
+    "Pillow==10.3.0",
+]
+audio = [
+    "torch==2.6.0+cpu",
+    "torchaudio==2.6.0+cpu",
+    "soundfile==0.13.1",
+    "numpy==1.26.4",
+]
+# scott_graph_mcp server (scripts/scott_graph_mcp.py)
+mcp = ["mcp>=1.0"]
 # Content summaries (auto_ingest.content): Ollama client
 content = ["requests>=2.32"]
 # Dev / test
@@ -50,6 +69,17 @@ dev = ["pytest>=8.0", "pytest-cov>=6.0", "ruff>=0.5"]
 
 [project.scripts]
 content-os = "content_os.cli:main"
+
+# Explicit discovery: the repo root is a flat layout with many unrelated
+# top-level directories (logs, runs, deploy, ...), so setuptools auto-discovery
+# would abort with "Multiple top-level packages discovered". Limit the wheel to
+# the actual importable packages plus the standalone config module.
+[tool.setuptools]
+py-modules = ["auto_ingest_config"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["auto_ingest*", "content_os*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "auto_ingest"]
