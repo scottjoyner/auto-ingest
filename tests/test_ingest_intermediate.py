@@ -204,7 +204,9 @@ def test_import_csv_file():
 
 def test_read_intermediate_accepts_bom_prefixed_csv(tmp_path):
     """A NAS/Excel-authored intermediate may carry a UTF-8 BOM."""
-    path = tmp_path / "k.metadata.csv"
+    # Artifacts are stored under the encoded key segment produced by _path;
+    # the old raw "k.metadata.csv" name is no longer read by read_intermediate.
+    path = tmp_path / "k2~k.metadata.csv"
     path.write_bytes(b"\xef\xbb\xbfid,mph\r\na1,55\r\n")
 
     got = ingest_write.read_intermediate(str(tmp_path), "k", "metadata", fmt="csv")
