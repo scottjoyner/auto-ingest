@@ -51,3 +51,24 @@ def test_require_mounted_still_rejects_missing_path(tmp_path):
     missing = tmp_path / "absent-cold"
     with pytest.raises(RuntimeError, match="does not exist"):
         auto_ingest_config._require_mounted(missing)
+
+
+def test_cold_root_accepts_empty_but_mounted_share(tmp_path, monkeypatch):
+    """An empty real mount point must pass the fence, not look like a failed mount.
+
+    ``_require_mounted`` only rejects an empty directory when it is *not* a mount;
+    a freshly mounted, still-empty NAS share is legitimate and must stay usable.
+    """
+    mounted_empty = tmp_path / "fresh-nas5"
+    mounted_empty.mkdir()  # deliberately empty
+    _point_cold_root_at(tmp_path, monkeypatch, mounted_empty)
+
+    real_ismount = auto_ingest_config.os.path.ismount
+    monkeypatch.setattr(
+        auto_ingest_config.os.path,
+        "ismount",
+        lambda p: str(p) == str(mounted_empty) or real_ismount(p),
+    )
+
+    assert auto_ingest_config._require_mounted(mounted_empty) == str(mounted_empty)
+    assert auto_ingest_config.get_cold_root() == str(mounted_empty)
