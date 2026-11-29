@@ -3,7 +3,7 @@
 coverage, drives bulk_ingest_dashcam per month, verifies results, keeps a
 resumable ledger, alerts after repeated failure, and rebuilds the docker
 image when the repo advances. Designed for systemd timer every 6h."""
-import fcntl, os, sys, json, glob, time, subprocess, concurrent.futures, shlex
+import fcntl, os, sys, json, glob, time, subprocess, concurrent.futures, shlex, threading
 from datetime import datetime, timezone
 
 HOME='/home/deathstar'
@@ -34,7 +34,36 @@ os.environ.setdefault('NEO4J_PASSWORD',os.environ.get('NEO4J_PASS',''))
 
 MIN_VERIFIED_NODES=1   # a day that yields fewer clips than this is not ingested
 
-def classify(rc,nodes):
+REMOTE_SSH_OPTS=[
+    '-o','BatchMode=yes',
+    '-o','ConnectTimeout=10',
+    '-o','ConnectionAttempts=1',
+    '-o','StrictHostKeyChecking=no',
+]
+_REMOTE_UNREACHABLE_MARKERS=(
+    'connection timed out',
+    'no route to host',
+    'network is unreachable',
+    'could not resolve hostname',
+    'name or service not known',
+    'connection refused',
+    'operation timed out',
+)
+
+def is_remote_unreachable(rc, stdout='', stderr=''):
+    """Return True when ssh transport failed before the remote command ran.
+
+    A dead host must be detected clearly and backed off; misclassifying it as a
+    normal day failure would let the supervisor hammer the same unreachable host
+    for every remote-assigned day in the run. Exit 255 is ssh's transport/error
+    code; we also match common connection markers for robustness.
+    """
+    if rc != 255:
+        return False
+    text=f"{stdout}\n{stderr}".lower()
+    return any(marker in text for marker in _REMOTE_UNREACHABLE_MARKERS)
+
+def classify(rc,nodes,remote_unreachable=False):
     """Decide a day's ledger status from its exit code and verified node count.
 
     Returns (status, reason_or_None). A zero exit alone is not proof of
@@ -42,6 +71,7 @@ def classify(rc,nodes):
     retires status=='ok' forever. Requiring verified nodes turns that silent loss
     into a retryable failure. `nodes < 0` means verification itself blew up.
     """
+    if remote_unreachable: return 'fail','remote_unreachable'
     if rc==0 and nodes>=MIN_VERIFIED_NODES: return 'ok',None
     if rc: return 'fail','nonzero_rc'
     if nodes<0: return 'fail','verify_failed'
@@ -146,32 +176,45 @@ def main():
     log(f"ingesting {len(sum(pending.values(),[]))} pending day(s), parallelism={par}")
     tasks=[dstr for day,day_list in sorted(pending.items()) for dstr in day_list]
     REMOTE=os.environ.get("INGEST_REMOTE","").strip()
+    remote_down=threading.Event()
     def run_day(dstr):
         if REMOTE and hash(dstr)%2==1:
+            if remote_down.is_set():
+                log(f"{dstr}: remote host unreachable, backing off this run")
+                return dstr,255,True,True
             r=subprocess.run(["sshpass","-p",os.environ.get("X1_370_PASS",""),
-                              "ssh","-o","StrictHostKeyChecking=no",REMOTE,
+                              "ssh",*REMOTE_SSH_OPTS,REMOTE,
                               "bash /opt/auto-ingest/run_day.sh "+shlex.quote(dstr)],
                              env=env,capture_output=True,text=True)
-            return dstr,r.returncode
+            unreachable=is_remote_unreachable(r.returncode,r.stdout,r.stderr)
+            if unreachable and not remote_down.is_set():
+                remote_down.set()
+                detail=(r.stderr or r.stdout or "").strip().splitlines()[-1][:200]
+                alert(f"remote host {REMOTE} unreachable; backing off remaining "
+                      f"remote days this run ({detail})")
+            return dstr,r.returncode,unreachable,False
         cmd=[x.replace('{DAY}',dstr) for x in PROVEN_CMD]
         r=subprocess.run(cmd,env=env,capture_output=True,text=True)
         if 'AuthenticationRateLimit' in (r.stdout+r.stderr):
             log(f"{dstr}: auth rate-limited, cooling down 16min")
             time.sleep(960)
             r=subprocess.run(cmd,env=env,capture_output=True,text=True)
-        return dstr,r.returncode
+        return dstr,r.returncode,False,False
     with concurrent.futures.ThreadPoolExecutor(max_workers=par) as ex:
         futs={ex.submit(run_day,dstr): dstr for dstr in tasks}
         for fut in concurrent.futures.as_completed(futs):
-            dstr,rc=fut.result(); dk=dstr.replace('/','_')
+            dstr,rc,remote_unreachable,remote_skipped=fut.result(); dk=dstr.replace('/','_')
             st=ledger.setdefault(dstr,{'attempts':0})
             st['attempts']+=1; st['last_rc']=rc
             st['last_ts']=datetime.now(timezone.utc).isoformat()
-            try: nodes=neo4j_day_count(dk)
-            except Exception as e:
-                nodes=-1; log(f"verify error {dstr}: {e}")
+            if remote_skipped:
+                nodes=st.get('nodes',-1)
+            else:
+                try: nodes=neo4j_day_count(dk)
+                except Exception as e:
+                    nodes=-1; log(f"verify error {dstr}: {e}")
             st['nodes']=nodes
-            status,reason=classify(rc,nodes)
+            status,reason=classify(rc,nodes,remote_unreachable=remote_unreachable)
             st['status']=status
             if status=='ok':
                 st.pop('reason',None); st.pop('alerted',None)
