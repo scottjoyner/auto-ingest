@@ -150,6 +150,18 @@ def test_ci_installs_pillow():
         assert "Pillow" in block, "a CI environment running pytest lacks Pillow"
 
 
+def test_ci_installs_requests():
+    """requests is a core dependency in pyproject.toml and is imported at
+    module scope by summarize_from_segments.py. CI's curated install list must
+    include it in both environments, or collection aborts with exit 2 before
+    any test runs - the same failure shape as the Pillow gap above.
+    """
+    blocks = [b for _, b in run_blocks() if "pip install" in b]
+    assert len(blocks) >= 2, "expected both the system and moviepy-venv installs"
+    for block in blocks:
+        assert "requests" in block, "a CI environment running pytest lacks requests"
+
+
 def test_ci_runs_the_auto_ingest_unit_suite():
     """`auto_ingest/tests/` must stay in CI.
 

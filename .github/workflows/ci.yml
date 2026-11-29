@@ -26,7 +26,11 @@ jobs:
           # Pillow: shorts/abtest.py imports PIL at module scope and
           # tests/test_abtest.py imports it unguarded, so without it collection
           # dies before a single test runs. Not pulled in by opencv-headless.
+          # requests: core dep in pyproject.toml; summarize_from_segments.py
+          # imports it at module scope, so a test importing that module cannot
+          # even be collected without it (exit 2 before a single test runs).
           pip install "pydantic>=2.6" "PyYAML>=6.0" "neo4j>=5.24" \
+                      "requests>=2.32" \
                       "fastapi" "python-multipart" "httpx" "numpy" \
                       "opencv-python-headless" "Pillow" "pytest>=8.0" "pytest-cov>=6.0" \
                       "ruff>=0.5" "pydantic-settings"
@@ -44,9 +48,11 @@ jobs:
             --extend-exclude=tests/test_light.py \
             --extend-exclude=auto_ingest/tests/test_light.py \
             --extend-exclude=auto_ingest/events.py \
-            --extend-exclude=auto_ingest/outbox.py            --extend-exclude=auto_ingest/diarize/link_global_speakers.py \
+            --extend-exclude=auto_ingest/outbox.py \
+            --extend-exclude=auto_ingest/diarize/link_global_speakers.py \
             --extend-exclude=auto_ingest/diarize/link_global_speakers_2.py \
-            --extend-exclude=auto_ingest/diarize/speaker_linker.py            --extend-exclude=scripts/scott_graph_mcp.py
+            --extend-exclude=auto_ingest/diarize/speaker_linker.py \
+            --extend-exclude=scripts/scott_graph_mcp.py
 
       - name: No hardcoded Neo4j password (must route through NEO4J_PASSWORD_DEFAULT)
         run: python tools/lint_no_hardcoded_secrets.py
@@ -74,6 +80,7 @@ jobs:
           # (Comment must sit ABOVE the command - a # after a \ continuation
           # swallows the rest of the line and the shell runs the next token.)
           .venv/bin/pip install "pydantic>=2.6" "PyYAML>=6.0" "neo4j>=5.24" \
+                      "requests>=2.32" \
                       "fastapi" "python-multipart" "httpx" "numpy" \
                       "opencv-python-headless" "Pillow" "pytest>=8.0" "pytest-cov>=6.0" \
                       "pydantic-settings" "moviepy==1.0.3"
