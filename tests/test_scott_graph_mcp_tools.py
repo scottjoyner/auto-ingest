@@ -405,3 +405,42 @@ def test_scott_help_lists_every_tool(fake_driver):
     assert tools, "no MCP tools discovered"
     missing = [name for name in tools if name not in help_text]
     assert not missing, f"scott_help does not mention tools: {missing}"
+
+
+# --- dummy-proof limit clamping -------------------------------------------
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        (9999, 100),  # above ceiling -> clamped to documented max
+        (0, 1),       # below floor -> clamped to min
+        (-5, 1),      # negative -> floor
+        ("abc", 20),  # non-integer -> safe fallback
+        (None, 20),   # missing/garbage -> safe fallback
+    ],
+)
+def test_tool_clamps_limit_before_query(monkeypatch, raw, expected):
+    """A weak model often emits absurd or non-numeric ``limit`` values. The tool
+    must clamp/fallback before the value reaches Neo4j, so a runaway query cannot
+    be requested — part of the module's documented dummy-proof design."""
+    mcp_mod = _load(monkeypatch)
+    seen = []
+
+    class RecordingSession:
+        def run(self, query, **params):
+            seen.append(params.get("lim"))
+            return _FakeRows([])
+
+    class RecordingDriver:
+        def session(self, database=None):
+            return RecordingSession()
+
+        def close(self):
+            pass
+
+    with mock.patch.object(mcp_mod, "_driver", return_value=(RecordingDriver(), None)):
+        out = mcp_mod.scott_said_about("audio", limit=raw)
+
+    assert isinstance(out, str)
+    assert not out.startswith("[scott-graph error]"), out
+    assert seen == [expected], f"limit {raw!r} reached Neo4j as {seen!r}, expected {expected}"
