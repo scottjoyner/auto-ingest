@@ -1,5 +1,8 @@
 """Regression test: a dead Neo4j must produce a plain-text reply, never an exception.
 
+Provenance: restored from commit b35adc5 (origin/test/scott-graph-mcp-edge-20261129),
+which was not present on HEAD.
+
 ``scott_graph_mcp`` advertises a "dummy-proof" contract: every DB-touching tool is
 wrapped in ``@_safe`` so connection/query failures become readable text instead of
 a stack trace. The existing tests only exercise empty-input guards with a driver
