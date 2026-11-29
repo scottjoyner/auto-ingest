@@ -12,6 +12,8 @@ under test are the real functions, called with a fake Neo4j driver.
 from __future__ import annotations
 
 import importlib
+import inspect
+import re
 import sys
 import types
 from pathlib import Path
@@ -68,9 +70,18 @@ def _load(monkeypatch):
     class FastMCP:
         def __init__(self, name=None):
             self.name = name
+            self.registered_tools = []
 
         def tool(self, fn=None):
-            return fn if fn is not None else (lambda f: f)
+            if fn is not None:
+                self.registered_tools.append(fn)
+                return fn
+
+            def register(tool_fn):
+                self.registered_tools.append(tool_fn)
+                return tool_fn
+
+            return register
 
         def run(self, *args, **kwargs):
             raise RuntimeError("mcp SDK required to serve: pip install -e '.[mcp]'")
@@ -83,6 +94,19 @@ def _load(monkeypatch):
         monkeypatch.setitem(sys.modules, name, module)
     sys.modules.pop("scott_graph_mcp", None)
     return importlib.import_module("scott_graph_mcp")
+
+
+def _registered_tool_functions(mcp_mod):
+    """Underlying functions of every tool registered on the server.
+
+    Works with the real FastMCP SDK (tool manager registry) and with the
+    recording stub installed by ``_load`` when the SDK is absent.
+    """
+    manager = getattr(mcp_mod.mcp, "_tool_manager", None)
+    tools = getattr(manager, "_tools", None)
+    if tools:
+        return [getattr(tool, "fn", tool) for tool in tools.values()]
+    return list(getattr(mcp_mod.mcp, "registered_tools", []))
 
 
 @pytest.fixture
@@ -209,4 +233,34 @@ def test_every_tool_query_passes_the_readonly_guard(monkeypatch):
     for out in results:
         assert isinstance(out, str)
         assert not out.startswith("[scott-graph error]"), out
+
+
+# --- tool surface contract -------------------------------------------------
+
+_WRITE_KEYWORDS = re.compile(
+    r"\b(?:CREATE|MERGE|DELETE|DETACH|REMOVE|DROP|INSERT|UPDATE|UPSERT|"
+    r"TRUNCATE|ALTER|SET)\b",
+    re.IGNORECASE,
+)
+
+
+def test_every_registered_tool_is_documented_read_only(monkeypatch):
+    """Every registered tool must advertise usage with an example and must not
+    promise any write-enabling operation in its agent-facing docstring."""
+    mcp_mod = _load(monkeypatch)
+    tools = _registered_tool_functions(mcp_mod)
+    names = {getattr(tool, "__name__", repr(tool)) for tool in tools}
+    assert names == {
+        "scott_help", "scott_said_about", "scott_said_at", "scott_activity_on",
+        "scott_search_said", "scott_timeline", "find_speaker", "who_was_with",
+    }, f"unexpected registered tool set: {sorted(names)}"
+
+    for tool in tools:
+        name = getattr(tool, "__name__", repr(tool))
+        doc = inspect.getdoc(tool) or ""
+        assert doc, f"{name} has no docstring (agents have no usage guidance)"
+        assert "use" in doc.lower(), f"{name} lacks USE WHEN guidance"
+        assert re.search(r"\bexample", doc, re.IGNORECASE), f"{name} has no example"
+        hit = _WRITE_KEYWORDS.search(doc)
+        assert hit is None, f"{name} advertises write-enabling keyword {hit.group(0)!r}"
 
