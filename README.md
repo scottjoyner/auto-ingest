@@ -10,6 +10,7 @@
 ### Find your way
 
 - [Documentation](#documentation)
+- [Installation](#installation-lightweight-and-optional-extras)
 - [Quick Start](#quick-start)
 - [Trigger Jobs](#trigger-jobs)
 - [Architecture](#architecture)
@@ -85,6 +86,43 @@ bin/auto-ingest worker             # idle-gated background worker
 ```
 
 > `run_all_optimized.sh` is a **deprecated** shim over `bin/auto-ingest run-all`.
+
+## Installation (lightweight and optional extras)
+
+The Python package has a deliberately small core: a plain editable install pulls
+only `pydantic`, `PyYAML`, `neo4j`, and `requests`. That is enough for the CLI,
+configuration/outbox/queue logic, and the ML-stack-free unit suite — CI hosts and
+lightweight clients do not need torch/CUDA just to run read-only checks or tests.
+Heavy wheels live in optional extras:
+
+```bash
+# Lightweight install: core deps only (no torch / transformers / ultralytics)
+pip install -e .
+
+# Dev/test tooling
+pip install -e ".[dev]"
+
+# Only the optional surfaces you need — extras are combinable
+pip install -e ".[vision,audio,mcp]"
+```
+
+| Extra | What it enables |
+|-------|-----------------|
+| `vision` | Dashcam frame vision / shorts rendering: `opencv-python`, `moviepy`, `Pillow` |
+| `audio` | Audio/transcript test surfaces: `torch`, `torchaudio`, `soundfile`, `numpy` |
+| `mcp` | `scripts/scott_graph_mcp.py` graph MCP server (`mcp` SDK) |
+| `api` | HTTP job trigger API (`Flask`) |
+| `ingest` | Full audio/transcript ML stack (whisper, pyannote, speechbrain, faiss) |
+| `dashcam` | Full dashcam ML stack (torchvision, ultralytics, opencv, pandas, moviepy) |
+| `content` | Ollama content summaries (uses core `requests`) |
+| `dev` | `pytest`, `pytest-cov`, `ruff` |
+
+Optional tests skip with an actionable `pip install -e '.[vision]'` / `'[audio]'`
+/ `'[mcp]'` hint when the matching extra is absent; a green lightweight run is
+expected. `requirements.txt` remains the full legacy development stack and is
+what the Docker image installs. It pins `torch==2.6.0+cpu`; do **not** mix those
+`+cpu` wheels with `nvidia-*` CUDA packages — for CUDA, install matching `+cu12x`
+torch wheels instead.
 
 ## Trigger Jobs
 
