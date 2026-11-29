@@ -106,23 +106,28 @@ def _cap(n, lo=1, hi=100):
 
 
 def _norm_date(s: str) -> str:
-    """Accept '2026-06-14' or 'June 14 2026' etc. Best-effort -> YYYY-MM-DD."""
+    """Accept '2026-06-14' or 'June 14 2026' etc. Best-effort -> YYYY-MM-DD.
+
+    Invalid / impossible dates return "" so callers reply with the friendly
+    "give a date" hint instead of sending nonsense to Neo4j (weak models often
+    emit things like '2026-13-45' or '2026-06-14??').
+    """
     s = (s or "").strip()
     if not s:
         return ""
-    # Already ISO
+    from datetime import datetime
+    # Already ISO-shaped: validate it really is a calendar date.
     if len(s) >= 10 and s[4] == "-" and s[7] == "-":
-        return s[:10]
-    # Try month-name parsing
-    try:
-        from datetime import datetime
-        for fmt in ("%B %d %Y", "%b %d %Y", "%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%Y/%m/%d"):
-            try:
-                return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
-            except ValueError:
-                continue
-    except Exception:
-        pass
+        try:
+            return datetime.strptime(s[:10], "%Y-%m-%d").strftime("%Y-%m-%d")
+        except ValueError:
+            return ""
+    # Try month-name / slash parsing
+    for fmt in ("%B %d %Y", "%b %d %Y", "%B %d, %Y", "%b %d, %Y", "%m/%d/%Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
     return ""  # unparseable -> caller shows friendly "give a date" message
 
 

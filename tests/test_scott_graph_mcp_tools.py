@@ -353,3 +353,26 @@ def test_advertised_tool_names_and_schema_contract(monkeypatch):
         assert schema, f"{name}: empty input schema"
         assert schema["type"] == "object", name
         assert set(schema["properties"]) == expected_params[name], name
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("2026-06-14", "2026-06-14"),
+        ("2026-06-14T12:34:56", "2026-06-14"),
+        ("June 14 2026", "2026-06-14"),
+        ("Jun 14, 2026", "2026-06-14"),
+        ("06/14/2026", "2026-06-14"),
+        ("2026/06/14", "2026-06-14"),
+        ("2026-13-45", ""),  # impossible month/day -> no silent query
+        ("2026-02-30", ""),  # impossible calendar day
+        ("not a date", ""),
+        ("", ""),
+    ],
+)
+def test_norm_date(fake_driver, raw, expected):
+    assert fake_driver._norm_date(raw) == expected
+
+
+def test_activity_on_invalid_date_gives_friendly_hint(fake_driver):
+    # Weak models sometimes emit ISO-shaped garbage; it must not reach Neo4j.
+    assert "give a date" in fake_driver.scott_activity_on("2026-13-45")
+    assert "give a date" in fake_driver.who_was_with("June 32 2026")
