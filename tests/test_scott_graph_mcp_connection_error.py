@@ -18,6 +18,8 @@ import types
 from pathlib import Path
 from unittest import mock
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 for _path in (str(REPO_ROOT), str(REPO_ROOT / "scripts")):
     if _path not in sys.path:
@@ -69,3 +71,27 @@ def test_driver_connection_error_is_converted_to_plain_text():
     assert "OSError" in result
     assert "connection refused" in result
     assert "scott_help" in result
+
+
+def test_timeline_failure_returns_error_envelope_without_raising():
+    """The @_safe envelope is a server-wide contract, not a find_speaker special
+    case: scott_timeline must also turn a dead Neo4j into readable plain text
+    (prefix + exception reason + scott_help hint) and never leak an exception.
+    """
+    graph_mod = _load_graph_module()
+
+    with mock.patch.object(
+        graph_mod,
+        "_driver",
+        side_effect=RuntimeError("Neo4j bolt handshake failed"),
+    ):
+        try:
+            result = graph_mod.scott_timeline()
+        except Exception as exc:  # noqa: BLE001 - assert nothing escapes @_safe
+            pytest.fail(f"scott_timeline leaked an exception: {exc!r}")
+
+    assert isinstance(result, str)
+    assert result.startswith("[scott-graph error] Could not answer. Reason: ")
+    assert "RuntimeError" in result
+    assert "Neo4j bolt handshake failed" in result
+    assert "Try a simpler query, or call scott_help." in result
