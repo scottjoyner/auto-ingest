@@ -376,3 +376,17 @@ def test_activity_on_invalid_date_gives_friendly_hint(fake_driver):
     # Weak models sometimes emit ISO-shaped garbage; it must not reach Neo4j.
     assert "give a date" in fake_driver.scott_activity_on("2026-13-45")
     assert "give a date" in fake_driver.who_was_with("June 32 2026")
+def test_scott_help_lists_every_tool(fake_driver):
+    """scott_help is the discovery entry point for small models: every callable
+    tool must be named in it, otherwise a weak model can never find that tool."""
+    help_text = fake_driver.scott_help()
+    assert isinstance(help_text, str)
+
+    # Every tool body is wrapped by @_safe (functools.wraps sets __wrapped__).
+    tools = [
+        name for name, obj in vars(fake_driver).items()
+        if not name.startswith("_") and callable(obj) and hasattr(obj, "__wrapped__")
+    ]
+    assert tools, "no MCP tools discovered"
+    missing = [name for name in tools if name not in help_text]
+    assert not missing, f"scott_help does not mention tools: {missing}"
