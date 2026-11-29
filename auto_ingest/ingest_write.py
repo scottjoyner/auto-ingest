@@ -37,24 +37,24 @@ import json
 import os
 from typing import Any, Dict, Iterable, List, Optional
 
-# Allowed formats. Anything else raises ValueError at call time.
-SUPPORTED_FORMATS = ("json", "csv")
+from auto_ingest.ingest.artifact_keys import (
+    SUPPORTED_FORMATS,
+    artifact_path,
+    parse_artifact_filename,
+    validate_format,
+)
+
+# ``SUPPORTED_FORMATS`` is re-exported and the two private helpers keep their
+# names for existing callers. The canonical rules live in
+# ``auto_ingest.ingest.artifact_keys`` so writer and reader share one contract.
 
 
 def _validate_fmt(fmt: str) -> None:
-    if fmt not in SUPPORTED_FORMATS:
-        raise ValueError(
-            f"unsupported format {fmt!r}; expected one of {SUPPORTED_FORMATS}"
-        )
+    validate_format(fmt)
 
 
 def _path(out_dir: str, key: str, stage: str, fmt: str) -> str:
-    _validate_fmt(fmt)
-    # Keys may contain path separators (e.g. "dashcam/2026-07-14/CLT_1423_F").
-    # Replace "/" so the artifact lands in out_dir as a single file and does
-    # not try to create nested directories we didn't ask for.
-    safe_key = key.replace("/", "__")
-    return os.path.join(out_dir, f"{safe_key}.{stage}.{fmt}")
+    return artifact_path(out_dir, key, stage, fmt)
 
 
 def write_intermediate(out_dir: str, key: str, stage: str,
@@ -124,14 +124,10 @@ def list_intermediates(out_dir: str, key: Optional[str] = None,
     for name in os.listdir(out_dir):
         # Match <safe_key>.<stage>.<fmt> with a known fmt suffix.
         for fmt in SUPPORTED_FORMATS:
-            if not name.endswith(f".{fmt}"):
+            parsed = parse_artifact_filename(name, fmt)
+            if parsed is None:
                 continue
-            body = name[: -(len(fmt) + 1)]  # drop ".<fmt>"
-            if "." not in body:
-                continue
-            key_part, stage_part = body.rsplit(".", 1)
-            # Reverse the "/" -> "__" sanitization done at write time.
-            real_key = key_part.replace("__", "/")
+            real_key, stage_part = parsed
             if key is not None and real_key != key:
                 continue
             if stage is not None and stage_part != stage:
