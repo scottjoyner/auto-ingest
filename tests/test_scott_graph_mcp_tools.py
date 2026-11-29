@@ -444,3 +444,31 @@ def test_tool_clamps_limit_before_query(monkeypatch, raw, expected):
     assert isinstance(out, str)
     assert not out.startswith("[scott-graph error]"), out
     assert seen == [expected], f"limit {raw!r} reached Neo4j as {seen!r}, expected {expected}"
+
+
+def test_timeline_clamps_limit_before_query(monkeypatch):
+    """scott_timeline advertises a higher ceiling (max 200) than the other tools.
+    Pin that its limit is clamped to that ceiling — and raised to the floor — by
+    the tool itself, before any value reaches the Neo4j driver."""
+    mcp_mod = _load(monkeypatch)
+    seen = []
+
+    class RecordingSession:
+        def run(self, query, **params):
+            seen.append(params.get("lim"))
+            return _FakeRows([])
+
+    class RecordingDriver:
+        def session(self, database=None):
+            return RecordingSession()
+
+        def close(self):
+            pass
+
+    with mock.patch.object(mcp_mod, "_driver", return_value=(RecordingDriver(), None)):
+        out = mcp_mod.scott_timeline(limit=9999)
+        mcp_mod.scott_timeline(limit=0)
+
+    assert isinstance(out, str)
+    assert not out.startswith("[scott-graph error]"), out
+    assert seen == [200, 1], f"limit reached Neo4j as {seen!r}, expected [200, 1]"
