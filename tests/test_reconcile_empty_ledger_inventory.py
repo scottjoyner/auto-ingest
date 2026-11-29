@@ -48,3 +48,46 @@ def test_empty_hash_ledger_without_an_inventory_stays_usable(tmp_path):
     r = reconcile_ledgers(h, d)
     assert r.usable is True
     assert r.complete is True
+
+
+def test_zero_inventory_with_empty_ledger_is_not_a_shortfall(tmp_path):
+    """0 of 0 is coverage, not the 0-of-7 failure mode: the bound must be exact."""
+    h = _ledger(tmp_path / "h.jsonl", [])
+    d = _ledger(tmp_path / "d.jsonl", [])
+    r = reconcile_ledgers(h, d, expected_source_objects=0)
+    assert r.incoherent == ()
+    assert r.usable is True
+    assert r.complete is True
+    assert r.proposal() is not None
+
+
+def test_inventory_exactly_covered_by_the_hash_ledger_stays_usable(tmp_path):
+    """The cross-check must not void a coherent, fully recorded campaign."""
+    h = _ledger(tmp_path / "h.jsonl", [
+        {"key": f"k{i}", "digest": f"d{i}", "status": "verified"} for i in range(2)
+    ])
+    d = _ledger(tmp_path / "d.jsonl", [
+        {"key": f"k{i}", "digest": f"d{i}", "status": "verified_at_destination"}
+        for i in range(2)
+    ])
+    r = reconcile_ledgers(h, d, expected_source_objects=2)
+    assert r.incoherent == ()
+    assert r.verified == 2
+    assert r.usable is True
+    assert r.complete is True
+    assert r.proposal()["reconciliation"]["source_only"] == 0
+
+
+def test_partial_hash_ledger_fails_the_same_cross_check(tmp_path):
+    """A nonempty ledger short of inventory is void too, not just an empty one."""
+    h = _ledger(tmp_path / "h.jsonl", [
+        {"key": "k0", "digest": "d0", "status": "verified"}
+    ])
+    d = _ledger(tmp_path / "d.jsonl", [
+        {"key": "k0", "digest": "d0", "status": "verified_at_destination"}
+    ])
+    r = reconcile_ledgers(h, d, expected_source_objects=2)
+    assert any("covers_1_of_2_inventoried_objects" in reason
+               for reason in r.incoherent), r.incoherent
+    assert r.usable is False
+    assert r.proposal() is None
