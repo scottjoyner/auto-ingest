@@ -49,6 +49,7 @@ shorts_out_smoke/
 
 # re-embed resume checkpoints + durable outbox (runtime state, not source)
 .reembed_*.cursor
+.reembed_*.cursor.*.tmp
 .auto_ingest_outbox.sqlite
 
 # kg-health watchdog baseline: a cached count + wall clock, rewritten in full on

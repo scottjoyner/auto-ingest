@@ -40,7 +40,7 @@ from itertools import count
 from pathlib import Path
 from typing import Any
 
-__all__ = ["write_json_atomic"]
+__all__ = ["write_json_atomic", "write_text_atomic"]
 
 _WRITE_SEQ = count(1)
 _SEQ_LOCK = threading.Lock()
@@ -52,25 +52,16 @@ def _next_seq() -> int:
         return next(_WRITE_SEQ)
 
 
-def write_json_atomic(path: Path | str, payload: Any, *,
-                      indent: int | None = None, sort_keys: bool = True) -> None:
-    """Serialise ``payload`` to ``path`` as JSON, atomically.
+def _atomic_write(path: Path | str, render) -> None:
+    """Publish ``render(handle)``'s bytes via a unique temp + ``os.replace``.
 
-    The bytes land via a uniquely-named temp file that is flushed, fsynced, and
-    then ``os.replace``d onto the target, so a concurrent reader sees either the
-    previous complete file or the new complete file and never a mixture.
-
-    ``indent=None`` (the default) keeps the compact single-line form the scripts
-    have always written; pass ``indent=2`` for a file a human reads. Keys are
-    sorted so that an unchanged payload produces unchanged bytes. Values that
-    json cannot represent (a ``Path``, a ``datetime``) are stringified rather
-    than raising, matching the behaviour the call sites already relied on.
-
-    Any failure - including ``KeyboardInterrupt`` - unlinks the temp file before
-    re-raising, so an aborted write leaves neither a partial target nor a
-    stranded temp. The parent directory must already exist; this helper will not
-    create it, because silently materialising a directory would turn a
-    misconfigured path into a plausible-looking file in the wrong place.
+    The bytes are flushed and fsynced before the rename, so a reader sees either
+    the previous complete file or the new complete file. Any failure - including
+    ``KeyboardInterrupt`` - unlinks the temp before re-raising, so an aborted
+    write leaves neither a partial target nor a stranded temp. The parent
+    directory must already exist; this helper will not create it, because
+    silently materialising a directory would turn a misconfigured path into a
+    plausible-looking file in the wrong place.
 
     The fsync covers the file's contents, not the directory entry, so this
     survives a process death but not a power cut between the rename and the
@@ -82,8 +73,7 @@ def write_json_atomic(path: Path | str, payload: Any, *,
     tmp = target.with_name(f"{target.name}.{os.getpid()}.{_next_seq()}.tmp")
     try:
         with tmp.open("w", encoding="utf-8") as handle:
-            json.dump(payload, handle, indent=indent, sort_keys=sort_keys, default=str)
-            handle.write("\n")
+            render(handle)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, target)
@@ -93,3 +83,29 @@ def write_json_atomic(path: Path | str, payload: Any, *,
         except OSError:
             pass
         raise
+
+
+def write_json_atomic(path: Path | str, payload: Any, *,
+                      indent: int | None = None, sort_keys: bool = True) -> None:
+    """Serialise ``payload`` to ``path`` as JSON, atomically.
+
+    ``indent=None`` (the default) keeps the compact single-line form the scripts
+    have always written; pass ``indent=2`` for a file a human reads. Keys are
+    sorted so that an unchanged payload produces unchanged bytes. Values that
+    json cannot represent (a ``Path``, a ``datetime``) are stringified rather
+    than raising, matching the behaviour the call sites already relied on.
+    """
+    def render(handle):
+        json.dump(payload, handle, indent=indent, sort_keys=sort_keys, default=str)
+        handle.write("\n")
+    _atomic_write(path, render)
+
+
+def write_text_atomic(path: Path | str, text: str) -> None:
+    """Write raw ``text`` to ``path`` atomically (no trailing newline added).
+
+    For small checkpoint files whose format predates JSON - e.g. the re-embed
+    cursor, which is a bare integer - this keeps the on-disk format stable while
+    removing the truncate-in-place failure mode.
+    """
+    _atomic_write(path, lambda handle: handle.write(text))

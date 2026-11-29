@@ -28,7 +28,9 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sys
 import time
+from pathlib import Path
 from typing import Dict, List, Tuple
 import hashlib
 
@@ -51,6 +53,7 @@ if _tn:
 from auto_ingest_config import get_neo4j_config
 from auto_ingest.embed import load_embed_model, DEFAULT_MODEL, HNSW_M, HNSW_EF, HNSW_QUANT
 from auto_ingest.backend import gpu_target_machine, has_rocm
+from auto_ingest.util.atomic import write_text_atomic
 
 log = logging.getLogger("reembed")
 
@@ -164,6 +167,33 @@ def _cursor_path(label: str, prop: str, uri: str = "") -> str:
     return f".reembed_{label}_{prop}{suf}.cursor"
 
 
+def _load_cursor(cursor_file: str) -> int:
+    """Read a resume cursor; a damaged checkpoint must not strand restarts.
+
+    A crash mid-write used to truncate the cursor in place, and the bare
+    ``int(...)`` on restart then raised on every run until an operator noticed.
+    Restarting from 0 is safe here: the paging query only selects nodes still
+    missing the vector, so already-embedded nodes are skipped, not overwritten.
+    """
+    try:
+        return int(Path(cursor_file).read_text(encoding="utf-8").strip())
+    except FileNotFoundError:
+        return 0
+    except (ValueError, OSError) as exc:
+        print(
+            f"WARNING: corrupt re-embed cursor {cursor_file} "
+            f"({type(exc).__name__}: {str(exc)[:90]}) - restarting from id 0; "
+            "already-embedded nodes are skipped, not re-written",
+            file=sys.stderr,
+        )
+        return 0
+
+
+def _save_cursor(cursor_file: str, start_id: int) -> None:
+    """Publish the checkpoint atomically so a crash keeps the previous value."""
+    write_text_atomic(cursor_file, str(start_id))
+
+
 def page_rows(sess, label: str, prop: str, text_prop: str, start_id: int, limit: int, stale: bool = False):
     """Resumable page of nodes needing `prop` (missing, or --stale: text changed)."""
     if not stale:
@@ -265,9 +295,8 @@ def run(label: str, model_name: str, prop: str, batch_size: int, resume: bool,
             return need_after
 
         cursor_file = _cursor_path(label, prop, cfg["uri"])
-        start_id = 0
-        if resume and os.path.exists(cursor_file):
-            start_id = int(open(cursor_file).read().strip())
+        start_id = _load_cursor(cursor_file) if resume else 0
+        if start_id:
             log.info("resuming %s from id > %d (cursor file)", label, start_id)
 
         done = _embed_pass(sess, label, model, prop, text_prop, batch_size, start_id,
@@ -305,8 +334,7 @@ def _embed_pass(sess, label: str, model, prop: str, text_prop: str, batch_size: 
             )
             start_id = rows[-1][0]
             if cursor_file:
-                with open(cursor_file, "w") as f:
-                    f.write(str(start_id))
+                _save_cursor(cursor_file, start_id)
         done += len(updates)
         if log_every and (done % (batch_size * log_every) < batch_size):
             elapsed = time.perf_counter() - t0
