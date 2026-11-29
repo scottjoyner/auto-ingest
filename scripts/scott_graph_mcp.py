@@ -98,7 +98,11 @@ def scott_help() -> str:
         "4) scott_search_said(words) — 'Find when Scott said these words'\n"
         "     example: scott_search_said('the call')\n"
         "5) scott_timeline() — 'Where has Scott been? List his places.'\n"
-        "6) scott_help() — show this list again.\n"
+        "6) find_speaker(name, trip?) — 'Who is SPEAKER X / find a speaker in TRIP?'\n"
+        "     example: find_speaker('Scott')\n"
+        "7) who_was_with(date) — 'Who was Scott WITH on DATE?'\n"
+        "     example: who_was_with('2026-06-14')\n"
+        "8) scott_help() — show this list again.\n"
         "All inputs are simple words or a date like 2026-06-14. Keep limit small (5-20)."
     )
 

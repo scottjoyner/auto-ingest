@@ -110,3 +110,19 @@ def test_find_speaker_empty_name(fake_driver):
 
 def test_who_was_with_empty_date(fake_driver):
     assert "give a date" in fake_driver.who_was_with("")
+
+
+def test_scott_help_lists_every_tool(fake_driver):
+    """scott_help is the discovery entry point for small models: every callable
+    tool must be named in it, otherwise a weak model can never find that tool."""
+    help_text = fake_driver.scott_help()
+    assert isinstance(help_text, str)
+
+    # Every tool body is wrapped by @_safe (functools.wraps sets __wrapped__).
+    tools = [
+        name for name, obj in vars(fake_driver).items()
+        if not name.startswith("_") and callable(obj) and hasattr(obj, "__wrapped__")
+    ]
+    assert tools, "no MCP tools discovered"
+    missing = [name for name in tools if name not in help_text]
+    assert not missing, f"scott_help does not mention tools: {missing}"
