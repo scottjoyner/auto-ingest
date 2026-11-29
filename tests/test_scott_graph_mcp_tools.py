@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import re
 import sys
 import types
 from pathlib import Path
@@ -70,9 +71,18 @@ def _load(monkeypatch):
     class FastMCP:
         def __init__(self, name=None):
             self.name = name
+            self.registered_tools = []
 
         def tool(self, fn=None):
-            return fn if fn is not None else (lambda f: f)
+            if fn is not None:
+                self.registered_tools.append(fn)
+                return fn
+
+            def register(tool_fn):
+                self.registered_tools.append(tool_fn)
+                return tool_fn
+
+            return register
 
         def run(self, *args, **kwargs):
             raise RuntimeError("mcp SDK required to serve: pip install -e '.[mcp]'")
@@ -85,6 +95,19 @@ def _load(monkeypatch):
         monkeypatch.setitem(sys.modules, name, module)
     sys.modules.pop("scott_graph_mcp", None)
     return importlib.import_module("scott_graph_mcp")
+
+
+def _registered_tool_functions(mcp_mod):
+    """Underlying functions of every tool registered on the server.
+
+    Works with the real FastMCP SDK (tool manager registry) and with the
+    recording stub installed by ``_load`` when the SDK is absent.
+    """
+    manager = getattr(mcp_mod.mcp, "_tool_manager", None)
+    tools = getattr(manager, "_tools", None)
+    if tools:
+        return [getattr(tool, "fn", tool) for tool in tools.values()]
+    return list(getattr(mcp_mod.mcp, "registered_tools", []))
 
 
 @pytest.fixture
@@ -114,6 +137,136 @@ def test_who_was_with_empty_date(fake_driver):
     assert "give a date" in fake_driver.who_was_with("")
 
 
+# --- read-only enforcement -------------------------------------------------
+
+@pytest.mark.parametrize("query", [
+    "MATCH (n) RETURN n LIMIT 1",
+    "MATCH (s:Person {name:'Scott'})-[:SPOKE]->(u:Utterance) RETURN u.text",
+    "WITH $d AS d MATCH (n) WHERE substring(toString(n.created_at),0,10) = d RETURN n",
+])
+def test_assert_readonly_accepts_read_queries(fake_driver, query):
+    assert fake_driver._assert_readonly(query) == query
+
+
+@pytest.mark.parametrize("keyword", [
+    "CREATE", "MERGE", "DELETE", "DETACH DELETE", "SET", "REMOVE", "DROP", "LOAD CSV",
+])
+def test_assert_readonly_rejects_mutating_queries(fake_driver, keyword):
+    with pytest.raises(ValueError, match="read-only violation"):
+        fake_driver._assert_readonly(f"MATCH (n) {keyword} n")
+
+
+def test_assert_readonly_ignores_benign_identifiers(fake_driver):
+    # 'created_at' must not trip the CREATE guard (word-boundary matching).
+    assert fake_driver._assert_readonly("RETURN n.created_at") == "RETURN n.created_at"
+
+
+def test_assert_readonly_rejects_non_string(fake_driver):
+    with pytest.raises(ValueError, match="must be a string"):
+        fake_driver._assert_readonly(None)
+
+
+def test_readonly_session_blocks_writes_before_driver(fake_driver):
+    class RecordingSession:
+        def __init__(self):
+            self.calls = []
+
+        def run(self, query, **params):
+            self.calls.append((query, params))
+            return "ok"
+
+    inner = RecordingSession()
+    guarded = fake_driver._ReadOnlySession(inner)
+    assert guarded.run("MATCH (n) RETURN n", lim=1) == "ok"
+    assert len(inner.calls) == 1
+    with pytest.raises(ValueError, match="read-only violation"):
+        guarded.run("CREATE (n:Bad)")
+    assert len(inner.calls) == 1, "write query reached the underlying session"
+
+
+def test_readonly_driver_wraps_sessions_and_delegates_close(fake_driver):
+    closed = []
+
+    class BareDriver:
+        def session(self, **kwargs):
+            return object()
+
+        def close(self):
+            closed.append(True)
+
+    wrapped = fake_driver._ReadOnlyDriver(BareDriver())
+    assert isinstance(wrapped.session(database="neo4j"), fake_driver._ReadOnlySession)
+    wrapped.close()
+    assert closed == [True]
+
+
+def test_every_tool_query_passes_the_readonly_guard(monkeypatch):
+    """End-to-end: all real tool queries must survive the guard (no false
+    positives), and none may be rejected into a masked _safe error string."""
+    mcp_mod = _load(monkeypatch)
+    seen = []
+
+    class RecordingSession:
+        def run(self, query, **params):
+            seen.append(query)
+            return _FakeRows([])
+
+    class RecordingDriver:
+        def session(self, database=None):
+            return RecordingSession()
+
+        def close(self):
+            pass
+
+    guarded = mcp_mod._ReadOnlyDriver(RecordingDriver())
+    with mock.patch.object(mcp_mod, "_driver", return_value=(guarded, None)):
+        results = [
+            mcp_mod.scott_said_about("audio"),
+            mcp_mod.scott_said_at("Boone"),
+            mcp_mod.scott_activity_on("2026-06-14"),
+            mcp_mod.scott_search_said("ski"),
+            mcp_mod.scott_timeline(),
+            mcp_mod.find_speaker("Scott"),
+            mcp_mod.who_was_with("2026-06-14"),
+        ]
+
+    assert len(seen) >= 7, "expected every tool to issue at least one query"
+    for out in results:
+        assert isinstance(out, str)
+        assert not out.startswith("[scott-graph error]"), out
+
+
+# --- tool surface contract -------------------------------------------------
+
+_WRITE_KEYWORDS = re.compile(
+    r"\b(?:CREATE|MERGE|DELETE|DETACH|REMOVE|DROP|INSERT|UPDATE|UPSERT|"
+    r"TRUNCATE|ALTER|SET)\b",
+    re.IGNORECASE,
+)
+
+
+def test_every_registered_tool_is_documented_read_only(monkeypatch):
+    """Every registered tool must advertise usage with an example and must not
+    promise any write-enabling operation in its agent-facing docstring."""
+    mcp_mod = _load(monkeypatch)
+    tools = _registered_tool_functions(mcp_mod)
+    names = {getattr(tool, "__name__", repr(tool)) for tool in tools}
+    assert names == {
+        "scott_help", "scott_said_about", "scott_said_at", "scott_activity_on",
+        "scott_search_said", "scott_timeline", "find_speaker", "who_was_with",
+    }, f"unexpected registered tool set: {sorted(names)}"
+
+    for tool in tools:
+        name = getattr(tool, "__name__", repr(tool))
+        doc = inspect.getdoc(tool) or ""
+        assert doc, f"{name} has no docstring (agents have no usage guidance)"
+        assert "use" in doc.lower(), f"{name} lacks USE WHEN guidance"
+        assert re.search(r"\bexample", doc, re.IGNORECASE), f"{name} has no example"
+        hit = _WRITE_KEYWORDS.search(doc)
+        assert hit is None, f"{name} advertises write-enabling keyword {hit.group(0)!r}"
+
+# Provenance: schema-contract block restored from commit d70240a
+# (origin/test/graph-mcp-tool-contract), which was not present on HEAD.
 _JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean"}
 
 

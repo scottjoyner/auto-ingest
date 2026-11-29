@@ -13,6 +13,7 @@ Run: python scott_graph_mcp.py   (stdio MCP server)
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -26,6 +27,53 @@ mcp = FastMCP("scott-graph")
 
 
 # ---------------------------------------------------------------------------
+# Read-only enforcement — this server is a VIEW of the graph. Tools pick a
+# fixed query, but a future edit (or a prompt-injected tool result) must never
+# be able to write. Every query funnels through one choke point below.
+# ---------------------------------------------------------------------------
+_MUTATING_CYPHER = re.compile(
+    r"\b(?:CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|COPY|LOAD\s+CSV|FOREACH)\b",
+    re.IGNORECASE,
+)
+
+
+def _assert_readonly(query: str) -> str:
+    """Fail closed on mutating Cypher; return a valid read query unchanged."""
+    if not isinstance(query, str):
+        raise ValueError("Cypher query must be a string")
+    hit = _MUTATING_CYPHER.search(query)
+    if hit:
+        raise ValueError(f"read-only violation: mutating Cypher keyword {hit.group(0).upper()!r}")
+    return query
+
+
+class _ReadOnlySession:
+    """Session proxy that validates every query before it reaches Neo4j."""
+
+    def __init__(self, session):
+        self._session = session
+
+    def run(self, query, **parameters):
+        return self._session.run(_assert_readonly(query), **parameters)
+
+    def __getattr__(self, name):
+        return getattr(self._session, name)
+
+
+class _ReadOnlyDriver:
+    """Driver proxy: every ``session()`` handed to a tool is read-only."""
+
+    def __init__(self, driver):
+        self._driver = driver
+
+    def session(self, *args, **kwargs):
+        return _ReadOnlySession(self._driver.session(*args, **kwargs))
+
+    def __getattr__(self, name):
+        return getattr(self._driver, name)
+
+
+# ---------------------------------------------------------------------------
 # Safe DB helpers — a weak model must never see a stack trace.
 # ---------------------------------------------------------------------------
 def _driver():
@@ -33,7 +81,8 @@ def _driver():
 
     from auto_ingest_config import get_neo4j_config
     cfg = get_neo4j_config()
-    return neo4j.GraphDatabase.driver(cfg["uri"], auth=(cfg["user"], cfg["password"])), cfg.get("db")
+    drv = neo4j.GraphDatabase.driver(cfg["uri"], auth=(cfg["user"], cfg["password"]))
+    return _ReadOnlyDriver(drv), cfg.get("db")
 
 
 def _safe(fn):
