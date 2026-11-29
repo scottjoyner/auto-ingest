@@ -4,19 +4,22 @@ Self-contained: resolves a local clip path manually because get_fileserver_path
 does not remap /mnt/8TB_2025 -> /media/scott/SSD_4TB on this host.
 """
 from __future__ import annotations
+
 import os
 from pathlib import Path
 
 from neo4j import GraphDatabase
-from auto_ingest_config import get_neo4j_password
+
+from auto_ingest.graph_paths import normalize_graph_path
 from auto_ingest.shorts import curator, models
+from auto_ingest_config import get_neo4j_password
 
 ROOT = "/media/scott/SSD_4TB/fileserver"  # this host's mount
 
 
 def localize(graph_path: str) -> str:
-    return graph_path.replace("/mnt/8TB_2025/fileserver", ROOT).replace(
-        "/mnt/8TB_2026/fileserver", ROOT)
+    """Map a graph-stored fileserver path onto this host (shared pure helper)."""
+    return normalize_graph_path(graph_path, local_root=ROOT)
 
 
 def main() -> None:
