@@ -19,7 +19,9 @@ or CI job that does have the real stack still exercises the real thing.
 """
 from __future__ import annotations
 
+import os
 import sys
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -56,6 +58,33 @@ def _torch_importable() -> bool:
     except Exception:
         return False
     return True
+
+
+@pytest.fixture(scope="session", autouse=True)
+def hermetic_fileserver_root():
+    """Keep config path resolution local so mock-imports cannot hang the suite.
+
+    Several tests in this directory import heavy modules with ML deps stubbed
+    (test_dashcam_keys.py, test_ml_pure.py). Those modules call
+    ``get_fileserver_path()`` at *import* time, which resolves through
+    ``auto_ingest_config._first_existing_path()`` and calls ``Path.exists()``
+    on every candidate mount. When a NAS/CIFS mount is unavailable (e.g. the
+    GPU host is offline), that probe blocks indefinitely - the suite stopped
+    after 19 tests with no failure and no timeout instead of failing fast.
+
+    Point the config at this repo (a local, non-empty directory) for the test
+    session. The tests only exercise pure helpers, not real media paths, so
+    none of them need the production fileserver. Restore any caller-supplied
+    value afterwards.
+    """
+    key = "FILESERVER_ROOT"
+    previous = os.environ.get(key)
+    os.environ[key] = str(Path(__file__).resolve().parents[2])
+    yield
+    if previous is None:
+        os.environ.pop(key, None)
+    else:
+        os.environ[key] = previous
 
 
 @pytest.fixture(autouse=True)
