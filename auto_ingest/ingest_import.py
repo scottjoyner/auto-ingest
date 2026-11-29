@@ -38,6 +38,13 @@ import json
 import os
 from typing import Any, Dict, Iterable, List, Optional
 
+from auto_ingest.ingest.feed_dedupe import (
+    STAGE_ORDER,
+    dedupe_feed_items,
+    feed_item_sort_key,
+    sort_stages,
+)
+
 # ---------------------------------------------------------------------------
 # Loading the artifact
 # ---------------------------------------------------------------------------
@@ -157,17 +164,8 @@ def import_intermediate(driver, path: str, *, batch: int = 1000,
 
 # Stage import order matters: a parent stage (e.g. Transcription header) must
 # exist before a child stage (e.g. Segments, LocationSamples) links to it. The
-# order below is the canonical ingest pipeline order. ``import_all`` sorts the
-# discovered stages by this list when not given an explicit ``stages``.
-STAGE_ORDER = [
-    "transcription",   # Transcription header / :Transcription node
-    "segments",        # :Segment + edges
-    "utterances",      # :Utterance + edges
-    "speakers",        # :Speaker nodes
-    "entities",        # :Entity + MENTIONS
-    "metadata",        # :LocationSample + HAS_LOCATION
-    "summary",         # :Summary + Tasks
-]
+# canonical order lives in ``auto_ingest.ingest.feed_dedupe`` so the ranking and
+# the feed dedup rules stay one contract; it is re-exported here for callers.
 
 # Default label/key for each known stage. Override per call if needed.
 STAGE_LABEL = {
@@ -193,7 +191,8 @@ _STAGE_EDGE = {
 
 
 def _sort_stages(stages: List[str]) -> List[str]:
-    return sorted(stages, key=lambda s: STAGE_ORDER.index(s) if s in STAGE_ORDER else 999)
+    """Back-compat alias for the shared, pure stage ordering."""
+    return sort_stages(stages)
 
 
 def import_all(out_dir: str, driver, key: Optional[str] = None,
@@ -209,18 +208,15 @@ def import_all(out_dir: str, driver, key: Optional[str] = None,
     if not found:
         return {}
 
-    # Group by (key, stage) keeping the preferred format (json over csv).
-    best: Dict[tuple[str, str], Dict[str, str]] = {}
-    for item in found:
-        k = (item["key"], item["stage"])
-        if k not in best or (item["fmt"] == "json" and best[k]["fmt"] != "json"):
-            best[k] = item
+    # One artifact per (key, stage), JSON over CSV, first-seen order (pure
+    # contract in auto_ingest.ingest.feed_dedupe).
+    deduped = dedupe_feed_items(found)
 
     wanted_stages = set(stages) if stages is not None else None
-    selected = [v for (k, v) in best.items() if wanted_stages is None or k[1] in wanted_stages]
+    selected = [v for v in deduped if wanted_stages is None or v["stage"] in wanted_stages]
 
     summary: Dict[str, int] = {}
-    for item in sorted(selected, key=lambda v: (v["key"], STAGE_ORDER.index(v["stage"]) if v["stage"] in STAGE_ORDER else 999)):
+    for item in sorted(selected, key=feed_item_sort_key):
         stage = item["stage"]
         label = STAGE_LABEL.get(stage, stage.capitalize())
         kwargs: Dict[str, Any] = {"batch": batch, "label": label, "key_field": "id" if stage != "transcription" else "id"}
