@@ -161,6 +161,21 @@ def test_assert_readonly_ignores_benign_identifiers(fake_driver):
     assert fake_driver._assert_readonly("RETURN n.created_at") == "RETURN n.created_at"
 
 
+@pytest.mark.parametrize("query", [
+    "MATCH (n) /* CREATE */ RETURN n",
+    "MATCH (n) // MERGE (x)\nRETURN n",
+    "/* only a comment mentioning DELETE */ MATCH (n) RETURN n",
+    "MATCH (n) RETURN n /* SET n.pwned = true */",
+])
+def test_assert_readonly_rejects_keyword_hidden_in_comment(fake_driver, query):
+    """A mutating keyword tucked inside a Cypher comment must still trip the
+    guard: it scans the raw query text, so obfuscating the write as a comment
+    (e.g. a prompt-injected tool result) cannot smuggle it past the choke point.
+    """
+    with pytest.raises(ValueError, match="read-only violation"):
+        fake_driver._assert_readonly(query)
+
+
 def test_assert_readonly_rejects_non_string(fake_driver):
     with pytest.raises(ValueError, match="must be a string"):
         fake_driver._assert_readonly(None)
