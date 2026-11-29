@@ -44,6 +44,7 @@ from auto_ingest.ingest.feed_dedupe import (
     feed_item_sort_key,
     sort_stages,
 )
+from auto_ingest.ingest.feed_validation import valid_feed_items
 
 # ---------------------------------------------------------------------------
 # Loading the artifact
@@ -204,7 +205,10 @@ def import_all(out_dir: str, driver, key: Optional[str] = None,
 
     Pass ``stages`` to import only a subset (e.g. ``("metadata",)``).
     """
-    found = list_intermediates_for_import(out_dir, key=key)
+    # Drop malformed discovered items before dedupe/import. The structural
+    # rules are pure (auto_ingest.ingest.feed_validation); one bad item must not
+    # abort an import that has already written other stages.
+    found = valid_feed_items(list_intermediates_for_import(out_dir, key=key))
     if not found:
         return {}
 
