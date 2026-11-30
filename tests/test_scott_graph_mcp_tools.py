@@ -407,6 +407,38 @@ def test_scott_help_lists_every_tool(fake_driver):
     assert not missing, f"scott_help does not mention tools: {missing}"
 
 
+def test_scott_help_matches_registered_tools_exactly(monkeypatch):
+    """The help text must track the committed tool registry in both directions.
+
+    Expected names come from the ``@mcp.tool()`` registrations captured by the
+    recording FastMCP stub, not from a hand-maintained list: adding a registered
+    tool without documenting it, or removing one but leaving its help entry,
+    both fail here. Fully offline — no MCP SDK, and the Neo4j driver is mocked.
+    """
+    mod = _load_with_recording_mcp(monkeypatch)
+    with mock.patch.object(mod, "_driver", return_value=(_FakeDriver(), None)):
+        help_text = mod.scott_help()
+
+    assert isinstance(help_text, str)
+    registered = set(mod.mcp.tools)
+    assert registered, "no MCP tools registered"
+
+    # Numbered entries are the tool list a model reads; every call-shaped name
+    # in the text (including examples) must belong to the registry as well.
+    listed = set(re.findall(r"^\s*\d+\)\s+([a-z][a-z0-9_]*)\s*\(", help_text, re.MULTILINE))
+    assert listed == registered, (
+        "scott_help tool list out of sync with registry: "
+        f"missing={sorted(registered - listed)}, stale={sorted(listed - registered)}"
+    )
+    # Repo tool names contain an underscore, so this ignores prose like
+    # "Keep limit small (5-20)." while catching stale names anywhere in the text.
+    mentioned = set(re.findall(r"\b([a-z][a-z0-9_]*_[a-z0-9_]+)\s*\(", help_text))
+    assert mentioned == registered, (
+        "scott_help advertises stale or missing tool names: "
+        f"missing={sorted(registered - mentioned)}, stale={sorted(mentioned - registered)}"
+    )
+
+
 # --- dummy-proof limit clamping -------------------------------------------
 
 @pytest.mark.parametrize(
