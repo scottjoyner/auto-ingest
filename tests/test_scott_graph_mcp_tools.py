@@ -472,3 +472,36 @@ def test_timeline_clamps_limit_before_query(monkeypatch):
     assert isinstance(out, str)
     assert not out.startswith("[scott-graph error]"), out
     assert seen == [200, 1], f"limit reached Neo4j as {seen!r}, expected [200, 1]"
+
+
+def test_activity_on_rejects_malformed_date_before_query(monkeypatch):
+    """Date validation pin for the *other* date-taking tool (cf. who_was_with).
+
+    Weak models often emit ISO-shaped garbage such as '2026-13-45'. The tool's
+    own date guard must reject it with the plain-text 'give a date' hint before
+    any value reaches Neo4j — neither a bad query nor a fall-through into the
+    @_safe '[scott-graph error]' envelope. A recording fake driver proves the
+    malformed date never reaches the DB; no Neo4j service or MCP SDK is used.
+    """
+    mcp_mod = _load(monkeypatch)
+    seen = []
+
+    class RecordingSession:
+        def run(self, query, **params):
+            seen.append(params.get("d"))
+            return _FakeRows([])
+
+    class RecordingDriver:
+        def session(self, database=None):
+            return RecordingSession()
+
+        def close(self):
+            pass
+
+    with mock.patch.object(mcp_mod, "_driver", return_value=(RecordingDriver(), None)):
+        out = mcp_mod.scott_activity_on("2026-13-45")
+
+    assert isinstance(out, str)
+    assert not out.startswith("[scott-graph error]"), out
+    assert "give a date" in out, out
+    assert seen == [], f"malformed date reached Neo4j as {seen!r}"
