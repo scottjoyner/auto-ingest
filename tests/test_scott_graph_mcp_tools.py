@@ -567,3 +567,40 @@ def test_activity_on_rejects_malformed_date_before_query(monkeypatch):
     assert not out.startswith("[scott-graph error]"), out
     assert "give a date" in out, out
     assert seen == [], f"malformed date reached Neo4j as {seen!r}"
+
+
+def test_who_was_with_rejects_malformed_date_before_query(monkeypatch):
+    """Date-validation pin for who_was_with, the *other* date-taking tool.
+
+    scott_activity_on already has its malformed-date pin; who_was_with takes the
+    same kind of date but only had a friendly-hint assertion, with nothing
+    proving the bad value never reaches Neo4j. Weak models emit ISO-shaped
+    garbage ('2026-13-45') and impossible month-name dates ('June 32 2026').
+    The tool's own date guard must reject them with the plain-text 'give a date'
+    hint before any query — never a fall-through into the @_safe
+    '[scott-graph error]' envelope. A recording fake driver proves no query is
+    issued at all; no Neo4j service or MCP SDK is used.
+    """
+    mcp_mod = _load(monkeypatch)
+    seen = []
+
+    class RecordingSession:
+        def run(self, query, **params):
+            seen.append((query, params))
+            return _FakeRows([])
+
+    class RecordingDriver:
+        def session(self, database=None):
+            return RecordingSession()
+
+        def close(self):
+            pass
+
+    with mock.patch.object(mcp_mod, "_driver", return_value=(RecordingDriver(), None)):
+        for bad in ("2026-13-45", "June 32 2026"):
+            out = mcp_mod.who_was_with(bad)
+            assert isinstance(out, str)
+            assert not out.startswith("[scott-graph error]"), out
+            assert "give a date" in out, (bad, out)
+
+    assert seen == [], f"malformed date reached Neo4j as {seen!r}"
