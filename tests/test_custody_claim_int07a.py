@@ -1,7 +1,7 @@
 """Hermetic regression fences for custody evidence and ingest claims."""
 import pytest
 
-from auto_ingest.custody.evidence import _bounded, SourceReleaseEvidence
+from auto_ingest.custody.evidence import SourceReleaseEvidence, _bounded
 from auto_ingest.custody.policy import CustodyPolicy
 from auto_ingest.ingest_claim import claim, create_job
 
