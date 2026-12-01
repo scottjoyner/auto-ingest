@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import os
+import tempfile
 from pathlib import Path
 from typing import List, Optional
 
@@ -65,7 +66,7 @@ def render_short(item: PlannedShort, out_dir: Path, *,
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / f"{item.id}.mp4"
-    if out_path.exists() and not overwrite:
+    if out_path.is_file() and out_path.stat().st_size > 0 and not overwrite:
         log.info("Already rendered (skip): %s", out_path)
         item.status = "rendered"
         item.out_path = str(out_path)
@@ -95,52 +96,54 @@ def render_short(item: PlannedShort, out_dir: Path, *,
     base_path = out_path
     if cfg is not None:
         base_path = out_path.with_suffix(".base.mp4")
+    item.status = "planned"
+    item.out_path = None
     compose_scripted_short(
         shots, cues, base_path,
         profile_name=profile_name, width=width, height=height, bitrate=bitrate,
         narration_audio=narration_audio,
         hashtag=item.brief_topic or "",
     )
+    if not base_path.is_file() or base_path.stat().st_size == 0:
+        raise OSError(f"Base render did not produce a nonempty MP4: {base_path}")
+
+    # Stage the overlay beside the final output. An interrupted encoder cannot
+    # leave a partial final MP4 that the next invocation mistakes for success.
+    if cfg is not None:
+        with tempfile.TemporaryDirectory(prefix=".persona-", dir=out_dir) as staging:
+            overlay_path = Path(staging) / out_path.name
+            try:
+                from moviepy.editor import VideoFileClip
+                base_clip = VideoFileClip(str(base_path))
+                try:
+                    persona_mod.compose_with_persona(
+                        base_path, cues, cfg, overlay_path,
+                        width=width, height=height, bitrate=bitrate,
+                        narration_audio=narration_audio,
+                        broll_clip=base_clip)
+                finally:
+                    try:
+                        base_clip.close()
+                    except Exception:
+                        pass
+                if not overlay_path.is_file() or overlay_path.stat().st_size == 0:
+                    raise OSError("Persona overlay produced no MP4")
+            except Exception as e:
+                log.info("Persona overlay skipped for %s (using base render): %s",
+                         item.id, e)
+                # Failed promotion propagates and leaves the base intact.
+                os.replace(base_path, out_path)
+            else:
+                os.replace(overlay_path, out_path)
+                try:
+                    base_path.unlink()
+                except OSError:
+                    pass
+
+    if not out_path.is_file() or out_path.stat().st_size == 0:
+        raise OSError(f"Render did not produce a nonempty MP4: {out_path}")
     item.status = "rendered"
     item.out_path = str(out_path)
-
-    # Persona overlay: composite the face-cam onto the cinematic base.
-    if cfg is not None:
-        try:
-            # Single encode: load the base ONCE and composite in-memory so the
-            # final write happens once (no full B-roll re-encode). We keep the
-            # base path for back-compat but pass the open clip as broll_clip.
-            from moviepy.editor import VideoFileClip
-            base_clip = VideoFileClip(str(base_path))
-            try:
-                persona_mod.compose_with_persona(
-                    base_path, cues, cfg, out_path,
-                    width=width, height=height, bitrate=bitrate,
-                    narration_audio=narration_audio,
-                    broll_clip=base_clip)
-            finally:
-                try:
-                    base_clip.close()
-                except Exception:
-                    pass
-        except Exception as e:  # persona stack is environment-dependent
-            log.info("Persona overlay skipped for %s (using base render): %s",
-                     item.id, e)
-            # The base render is the promised fallback: promote it to the final
-            # path before the finally block below removes the temp file. Without
-            # this, a failed overlay marks the short 'rendered' and leaves no MP4.
-            if base_path != out_path and base_path.exists() and not out_path.exists():
-                try:
-                    os.replace(base_path, out_path)
-                except OSError as move_err:  # pragma: no cover - filesystem edge
-                    log.warning("Could not promote base render for %s: %s",
-                                item.id, move_err)
-        finally:
-            try:
-                if base_path.exists() and base_path != out_path:
-                    base_path.unlink()
-            except OSError:
-                pass
 
     # Auto-thumbnail (cover frame + burned hook) for platform covers.
     try:
