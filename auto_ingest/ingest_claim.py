@@ -27,6 +27,7 @@ live graph by importing this module — callers decide when to run it.
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Dict, List, Optional
 
@@ -116,6 +117,12 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
+def _require_key(key: str) -> None:
+    """Reject keys that would MERGE every unkeyed job into one shared node."""
+    if not isinstance(key, str) or not key.strip():
+        raise ValueError("claim key must be a non-empty string")
+
+
 def claim(driver, key: str, owner: str, ttl_sec: int = 3600,
           now_ms: Optional[int] = None) -> bool:
     """Try to take ownership of ``key`` for ``owner``.
@@ -124,8 +131,16 @@ def claim(driver, key: str, owner: str, ttl_sec: int = 3600,
     claim expired). Safe for concurrent workers: the conditional ``SET`` runs
     inside a single Cypher statement so two claimants race atomically.
     """
-    if not owner:
+    if not isinstance(owner, str) or not owner.strip():
         raise ValueError("claim owner must be a non-empty worker id")
+    _require_key(key)
+    if (isinstance(ttl_sec, bool) or not isinstance(ttl_sec, (int, float))
+            or ttl_sec < 0.001 or ttl_sec > (2**63 - 1) // 1000
+            or not math.isfinite(ttl_sec)):
+        # A zero TTL makes the expiry boundary the current instant; a negative
+        # one puts it in the future so claims never expire. Both break the
+        # single-owner invariant this function exists to enforce.
+        raise ValueError("ttl_sec must be a positive number of seconds")
     now = now_ms if now_ms is not None else _now_ms()
     expires = now - int(ttl_sec * 1000)
     with driver.session() as sess:
@@ -223,6 +238,7 @@ def create_job(driver, key: str, stages: Optional[List[str]] = None) -> Dict:
     later ``claim`` it. ``stages`` is a map of stage -> False. Returns the job
     dict (single node, index-backed on ``IngestJob(key)``).
     """
+    _require_key(key)
     stage_list = stages if stages is not None else STAGES
     with driver.session() as sess:
         rec = sess.run(
