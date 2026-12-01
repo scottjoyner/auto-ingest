@@ -21,6 +21,7 @@ DEFAULT_READ_MAX = 16 * 1024 * 1024
 MAX_READ_MAX = 32 * 1024**3
 RUN_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 HASH_RE = re.compile(r"^[a-f0-9]{64}$")
+TS_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z$")
 FIELDS = {
     "schema",
     "role",
@@ -93,7 +94,7 @@ def load(path):
 
 
 def utc(value):
-    if not isinstance(value, str) or len(value) > 40 or not value.endswith("Z"):
+    if not isinstance(value, str) or TS_RE.fullmatch(value) is None:
         return None
     try:
         val = dt.datetime.fromisoformat(value[:-1] + "+00:00")
@@ -246,6 +247,11 @@ def compare_independently_read_files(
     """Independently hash both explicit files; do not infer authentication or a valid graph."""
     if compare_claims(primary, mirror)["state"] != "matching-unsigned-claims-not-certified":
         return report(reason="backup-stage-claims-do-not-align")
+    # Bound the total bytes read by this invocation, not each archive separately.
+    if type(max_bytes) is not int or not 1 <= max_bytes <= MAX_READ_MAX:
+        return report(reason="invalid-io-cap")
+    if primary["archiveBytes"] + mirror["archiveBytes"] > max_bytes:
+        return report(reason="pair-exceeds-total-io-cap")
     # Never call two reads of the SAME inode independent primary-vs-mirror proof.
     try:
         a = Path(primary_path).lstat()

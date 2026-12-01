@@ -43,3 +43,6 @@ All automated fixtures are tiny synthetic files. Run the tests using:
 Do not raise byte limits or read large production archives without explicit operational approval, storage and I/O qualification, an isolated test plan, and a rollback procedure. No mode authorizes archive deletion, changes to backup schedules, database restarts, or model inference.
 
 Producer-side receipt creation, atomic durable publication, trustworthy signatures, job exit verification, and any deployment to actual backup hosts are separate, owner-reviewed work.
+### Aggregate read budget and timestamp precision
+
+For the paired library routine, `max_bytes` caps the sum of the two archive lengths (16 MiB default, 32 GiB maximum), rather than each archive independently. Over-budget pairs are refused before opening either archive. UTC timestamps use the extended date/time form with an uppercase `T` and `Z`, optional fractional seconds of one to six digits, and a valid calendar instant. Sub-microsecond fractions are rejected rather than truncated. This is an offline byte witness, not a restore, deletion or backup-change authorization. Failure-path read accounting remains a separate concern.
