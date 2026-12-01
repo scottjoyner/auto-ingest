@@ -74,6 +74,43 @@ class ReceiptContractTests(unittest.TestCase):
         broken["token"] = "sensitive"
         self.assertEqual(r.validate(broken)["state"], "unverified")
 
+    def test_utc_rejects_ambiguous_or_truncated_precision(self):
+        for value in (
+            "2026-10-27 06:27:01Z",
+            "20261027T062701Z",
+            "2026-10-27T06:27:01.0000009Z",
+            "2026-10-27T06:27:01+00:00",
+        ):
+            with self.subTest(value=value):
+                self.assertIsNone(r.utc(value))
+        self.assertIsNotNone(r.utc("2026-10-27T06:27:01.123456Z"))
+
+    def test_pair_budget_is_aggregate_and_refuses_before_reads(self):
+        with mock.patch.object(r, "check_selected_archive") as read:
+            for budget in (True, 0, len(DATA), 2 * len(DATA) - 1):
+                with self.subTest(budget=budget):
+                    out = r.compare_independently_read_files(
+                        sample(), "primary.backup", sample("mirror"), "mirror.backup", budget
+                    )
+                    self.assertEqual(out["state"], "unverified")
+                    self.assertEqual(out["archiveReads"], 0)
+                    self.assertFalse(out["deleteAuthorized"])
+            read.assert_not_called()
+
+    def test_pair_budget_exact_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            primary = Path(tmp) / "primary.backup"
+            mirror = Path(tmp) / "mirror.backup"
+            primary.write_bytes(DATA)
+            mirror.write_bytes(DATA)
+            out = r.compare_independently_read_files(
+                sample(), primary, sample("mirror"), mirror, 2 * len(DATA)
+            )
+            self.assertTrue(out["mirrorSourceByteIdentityVerified"])
+            self.assertEqual(out["archiveReads"], 2 * len(DATA))
+            self.assertFalse(out["restoreVerified"])
+            self.assertFalse(out["deleteAuthorized"])
+
     def test_nonzero_exit_is_not_success(self):
         self.assertEqual(
             r.validate({**sample(), "exitCode": 1})["state"], "nonzero-exit-claimed-not-certified"
