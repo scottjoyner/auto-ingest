@@ -136,3 +136,65 @@ def test_plain_render_has_no_base_temp(tmp_path, stub_render_stack):
 
     assert (out_dir / "sweep46.mp4").read_bytes() == b"BASE-MP4"
     assert not (out_dir / "sweep46.base.mp4").exists()
+
+
+def test_partial_persona_output_is_replaced_by_base(tmp_path, stub_render_stack):
+    def boom(broll_mp4, cues, cfg, out_mp4, **kwargs):
+        Path(out_mp4).write_bytes(b"PARTIAL")
+        raise RuntimeError("encoder failed after opening final output")
+
+    stub_render_stack.setattr(persona_mod, "compose_with_persona", boom)
+    item = _item(tmp_path)
+    final = render_mod.render_short(item, tmp_path / "out", persona=_cfg())
+    assert final.read_bytes() == b"BASE-MP4"
+    assert item.status == "rendered"
+
+
+def test_failed_promotion_retains_base_without_claiming_success(tmp_path, stub_render_stack):
+    def boom(*args, **kwargs):
+        raise RuntimeError("overlay failed")
+
+    def move_fails(*args, **kwargs):
+        raise OSError("fixture promotion failure")
+
+    stub_render_stack.setattr(persona_mod, "compose_with_persona", boom)
+    stub_render_stack.setattr(render_mod.os, "replace", move_fails)
+    item = _item(tmp_path)
+    out_dir = tmp_path / "out"
+    with pytest.raises(OSError, match="fixture promotion failure"):
+        render_mod.render_short(item, out_dir, persona=_cfg())
+    assert (out_dir / "sweep46.base.mp4").read_bytes() == b"BASE-MP4"
+    assert item.status == "planned"
+    assert item.out_path is None
+
+
+def test_missing_persona_output_falls_back_to_base(tmp_path, stub_render_stack):
+    stub_render_stack.setattr(persona_mod, "compose_with_persona", lambda *a, **k: None)
+    item = _item(tmp_path)
+    final = render_mod.render_short(item, tmp_path / "out", persona=_cfg())
+    assert final.read_bytes() == b"BASE-MP4"
+    assert item.status == "rendered"
+
+
+def test_failed_promotion_never_exposes_partial_overlay(tmp_path, stub_render_stack):
+    def boom(broll_mp4, cues, cfg, out_mp4, **kwargs):
+        Path(out_mp4).write_bytes(b"PARTIAL")
+        raise RuntimeError("encoder failed")
+
+    def move_fails(*args, **kwargs):
+        raise OSError("fixture promotion failure")
+
+    stub_render_stack.setattr(persona_mod, "compose_with_persona", boom)
+    stub_render_stack.setattr(render_mod.os, "replace", move_fails)
+    item = _item(tmp_path)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    final = out_dir / "sweep46.mp4"
+    final.write_bytes(b"PREVIOUS")
+    with pytest.raises(OSError, match="fixture promotion failure"):
+        render_mod.render_short(item, out_dir, persona=_cfg(), overwrite=True)
+    assert final.read_bytes() == b"PREVIOUS"
+    assert (out_dir / "sweep46.base.mp4").read_bytes() == b"BASE-MP4"
+    assert item.status == "planned"
+    assert item.out_path is None
+    assert not list(out_dir.glob(".persona-*"))
