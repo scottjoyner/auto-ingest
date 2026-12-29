@@ -1,0 +1,10 @@
+early recovered; replay stable
+package recovered; replay stable
+proof recovered; replay stable
+manifest recovered; replay stable
+run recovered; replay stable
+2 concurrent same-job processes -> one canonical record
+corrupt completion rejected
+conflicting proof refused and preserved
+corrupted prepared projection rejected
+5/5 crash recoveries; 5/5 replays; concurrent convergence PASS; 3/3 conflict controls; elapsed 13.665 s
