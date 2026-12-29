@@ -1,0 +1,9 @@
+REJECTED not settled
+REJECTED manifest pin
+REJECTED Scheduler handoff requires approved run.
+{"job": "synthetic-30", "run": "2026-12-media-command-30s-synthetic-candidate", "state": "idea_review", "approved": false, "media_sha256": "c1c801a24e81f39e3158e5722192fa91ec2b78fc9c5c1c1a29e00d3240628afb"}
+REJECTED not settled
+REJECTED manifest pin
+REJECTED Scheduler handoff requires approved run.
+{"job": "synthetic-60", "run": "2026-12-media-command-60s-synthetic-candidate", "state": "idea_review", "approved": false, "media_sha256": "28e743d25faa9e8b8febd70be3284a8d927fe1cf899f7b01b82b4697f6cd8b94"}
+2/2 real Content OS imports; 6/6 refusal controls; source manifest 2/2; publication HOLD
