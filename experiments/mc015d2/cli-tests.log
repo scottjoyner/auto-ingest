@@ -1,0 +1,7 @@
+/home/scott/mc015d2-FQ1G25/qualification/early/content/runs/active/mc-2f5129364cebd79e8ce441f6c49a0c75c64e4835f550aac25a3eb98d28126cec
+usage: python3 -m content_os.media_command_cli [-h] --root ROOT
+                                               --master MASTER --queue QUEUE
+                                               --media MEDIA
+                                               --manifest MANIFEST --pin PIN
+python3 -m content_os.media_command_cli: error: manifest pin
+CLI replay PASS; wrong pin rejected
