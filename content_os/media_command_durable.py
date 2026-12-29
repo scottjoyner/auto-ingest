@@ -1,6 +1,6 @@
-"""MC-015D.1: deterministic local Content OS import with resumable evidence."""
+"""MC-015D.2: deterministic local Content OS import with resumable evidence."""
 from pathlib import Path
-import fcntl, hashlib, json, os, shutil
+import fcntl, hashlib, json, os, tempfile
 from . import core
 from .media_command import attach, require, sha
 
@@ -45,15 +45,16 @@ def import_once(root,media,raw,pin,consume,crash="none"):
         rid="mc-"+ident
         final=root/"runs"/"active"/rid
         proof=root/"stores"/"proof"/(rid+".md")
-        journal=job/"intent.json"
-        staging=job/"staging"
-        if not journal.exists():
+        require(not (job/"intent.json").exists(),"legacy intent requires migration")
+        package=job/"package"
+        journal=package/"intent.json"
+        if not package.exists():
             # Canonical importer runs inside private staging; partial staging
             # is never visible to canonical workspace readers.
-            if staging.exists():
-                # Preserve interrupted scratch; use a fresh attempt directory.
-                import tempfile
-                staging=Path(tempfile.mkdtemp(prefix="attempt-",dir=job))
+            attempt=Path(tempfile.mkdtemp(prefix="attempt-",dir=job))
+            staging=attempt/"staging"
+            candidate=attempt/"package"
+            candidate.mkdir()
             core.init(staging)
             run=attach(staging,job/"delivery.mp4",raw,pin,lambda j,p:receipt)
             obj=core.load_object(run)
@@ -64,28 +65,35 @@ def import_once(root,media,raw,pin,consume,crash="none"):
             idea=run/"idea.md"
             idea.write_text(idea.read_text().replace(str(oldproof.relative_to(staging)),str(proof.relative_to(root))))
             # Prepare deterministic final projection and pin its complete contents.
-            payload=job/"prepared";payload.mkdir(exist_ok=True)
+            payload=candidate/"prepared";payload.mkdir()
             for n in ("content-object.yaml","idea.md"):
                 put(payload/n,(run/n).read_bytes())
-            put(job/"proof.md",oldproof.read_bytes())
+                if crash=="early":os._exit(80)
+            put(candidate/"proof.md",oldproof.read_bytes())
             source=core.extract_source(job/"delivery.mp4")
             record={"source_id":source.source_id,"sha256":source.sha256,"path":str(source.path),"title":obj.title,"source_type":source.source_type,"adapter":source.adapter,"proof_path":str(proof.relative_to(root)),"run_id":rid,"imported_at":obj.attribution["imported_at"],"warnings":source.warnings}
-            intent={"id":rid,"record":record,"proof":sha((job/"proof.md").read_bytes()),"files":{n:sha((payload/n).read_bytes()) for n in ("content-object.yaml","idea.md")}}
-            put(journal,canon(intent))
+            intent={"id":rid,"manifest_pin":pin,"receipt_pin":sha(canon(receipt)),"record":record,"proof":sha((candidate/"proof.md").read_bytes()),"files":{n:sha((payload/n).read_bytes()) for n in ("content-object.yaml","idea.md")}}
+            put(candidate/"intent.json",canon(intent))
+            syncdir(payload);syncdir(candidate);syncdir(attempt)
+            os.rename(candidate,package);syncdir(job)
+            if crash=="package":os._exit(84)
         intent=json.loads(journal.read_bytes())
-        require(intent["id"]==rid and intent["record"]["sha256"]==sha(b),"intent binding")
-        payload=job/"prepared"
+        require(intent["id"]==rid and intent["record"]["sha256"]==sha(b) and intent["manifest_pin"]==pin and intent["receipt_pin"]==sha(canon(receipt)),"intent binding")
+        require(set(intent["files"])=={"content-object.yaml","idea.md"},"intent file census")
+        marker=canon({"id":rid,"pin":pin,"intent_pin":sha(journal.read_bytes())})
+        payload=package/"prepared"
         if not final.exists():
             for n,h in intent["files"].items():require(sha((payload/n).read_bytes())==h,"prepared pin")
-        require(sha((job/"proof.md").read_bytes())==intent["proof"],"proof pin")
+        require(sha((package/"proof.md").read_bytes())==intent["proof"],"proof pin")
         if (job/"complete").exists():
+            require((job/"complete").read_bytes()==marker,"completion pin")
             require(final.is_dir() and proof.is_file() and sha(proof.read_bytes())==intent["proof"],"completed projection missing")
             obj=core.load_object(final)
             require(obj.attribution["media_command"]["manifest_pin"]==pin and obj.attribution["sha256"]==sha(b),"completed binding")
             records=core.load_yaml(core.source_manifest_path(root)).get("sources",[])
             require(sum(r==intent["record"] for r in records)==1,"completed manifest mismatch")
             return final
-        put(proof,(job/"proof.md").read_bytes())
+        put(proof,(package/"proof.md").read_bytes())
         if crash=="proof":os._exit(81)
         mp=core.source_manifest_path(root)
         records=core.load_yaml(mp).get("sources",[])
@@ -98,9 +106,9 @@ def import_once(root,media,raw,pin,consume,crash="none"):
         if crash=="manifest":os._exit(82)
         final.parent.mkdir(parents=True,exist_ok=True)
         if not final.exists():
-            os.rename(payload,final);syncdir(final.parent);syncdir(job)
+            os.rename(payload,final);syncdir(final.parent);syncdir(package)
         # A crash after rename leaves no payload; recovery validates final instead.
         for n,h in intent["files"].items():require(sha((final/n).read_bytes())==h,"final pin")
         if crash=="run":os._exit(83)
-        put(job/"complete",canon({"id":rid,"pin":pin}))
+        put(job/"complete",marker)
         return final
