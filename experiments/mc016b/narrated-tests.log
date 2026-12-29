@@ -1,0 +1,4 @@
+package recovered; replay stable; caption retained; scheduler refused
+manifest recovered; replay stable; caption retained; scheduler refused
+run recovered; replay stable; caption retained; scheduler refused
+3/3 recovery; 3/3 replay; 3/3 scheduler refusals; 2/2 input refusals; elapsed 42.102
