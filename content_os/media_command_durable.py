@@ -2,7 +2,7 @@
 from pathlib import Path
 import fcntl, hashlib, json, os, tempfile
 from . import core
-from .media_command import attach, require, sha
+from .media_command import attach, require, sha, parse_manifest
 
 def syncdir(p):
     fd=os.open(p,os.O_RDONLY|os.O_DIRECTORY)
@@ -21,10 +21,8 @@ def put(p,raw):
 
 def canon(obj):return json.dumps(obj,sort_keys=True,separators=(",",":")).encode()
 
-def import_once(root,media,raw,pin,consume,crash="none"):
-    require(len(raw)<=8192 and sha(raw)==pin,"manifest pin")
-    spec=json.loads(raw)
-    require(spec.get("publication")=="HOLD","publication gate")
+def import_once(root,media,raw,pin,consume,crash="none",caption_path=None):
+    spec=parse_manifest(raw,pin)
     root.mkdir(parents=True,exist_ok=True)
     managed=root/"integrations"/"media-command"
     managed.mkdir(parents=True,exist_ok=True)
@@ -40,6 +38,11 @@ def import_once(root,media,raw,pin,consume,crash="none"):
         b=media.read_bytes()
         require(sha(b)==spec["pins"]["delivery.mp4"],"media pin")
         put(job/"delivery.mp4",b)
+        if spec["kind"]=="narrated":
+            require(caption_path is not None and caption_path.is_file() and 0<caption_path.stat().st_size<=65536,"caption bounds")
+            captions=caption_path.read_bytes()
+            require(sha(captions)==spec["pins"]["captions.vtt"],"caption pin")
+            put(job/"captions.vtt",captions)
         put(job/"manifest.json",raw)
         put(job/"receipt.json",canon(receipt))
         rid="mc-"+ident
