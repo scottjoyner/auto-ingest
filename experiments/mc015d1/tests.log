@@ -1,0 +1,4 @@
+proof interruption recovered; one run, one proof, one manifest row; replay stable; scheduler refused
+manifest interruption recovered; one run, one proof, one manifest row; replay stable; scheduler refused
+run interruption recovered; one run, one proof, one manifest row; replay stable; scheduler refused
+3/3 crash boundaries; 3/3 replay checks; 3/3 scheduler refusals; 0 duplicate runs
